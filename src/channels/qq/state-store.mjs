@@ -91,9 +91,7 @@ function normalizeState(value) {
     sessions,
     ...(value.authors ? { authors: normalizeAuthors(value.authors) } : {}),
     includeArchivedSessions: value.includeArchivedSessions === true,
-    // Off by default: the model's own per-step text is the progress worth
-    // reading, and a tool-name notice only adds noise next to it. The /progress
-    // command turns it back on for a chat that wants the machine view.
+    // Existing bots stay quiet until someone enables progress with /progress on.
     toolProgressNotices: value.toolProgressNotices === true,
     ...(pendingMessages.length ? { pendingMessages } : {}),
     ...(value.deferred ? { deferred: normalizeDeferredState(value.deferred) } : {}),

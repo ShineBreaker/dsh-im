@@ -8,10 +8,168 @@ This file records the notable changes in each dsh-im release. Its format follows
 
 ### Added / 新增
 
-- 新增 `/sessionarchive <Session ID>`（别名 `/sessarchive`）：通过 Discord 等渠道触发 DSH 的会话归档（`workspace.archiveSession`）。传序号只做预览（标题、工作区、ID），不会执行归档——会话列表随新会话出现而位移，按序号直接归档会归档到错误会话；破坏性操作必须点名完整 ID。机器人只负责解析目标并转达 Host 结果，拒绝归档本对话当前绑定的会话与已归档会话；`--stop` 让 Host 先停止该会话正在运行的任务。归档后的会话不再出现在默认的 `/sessionlist`。
-  Added `/sessionarchive <Session ID>` (alias `/sessarchive`) to trigger DSH Session archiving; a numerical argument only previews the Session behind that index (title, workspace, ID) and never archives, because the list shifts and archiving by index would hit the wrong Session — destructive actions must name the full ID (`workspace.archiveSession`) from the chat. The bot only resolves the target and relays the Host result; it refuses the Session this chat is bound to and one that is already archived, and `--stop` lets the Host stop that Session's running work. Archived Sessions leave the default `/sessionlist`.
+- Slack 的机器人/应用消息白名单新增「免 @ 白名单」：命中频道与发送者白名单的机器人消息，只有发送者同时列入免 @ 白名单时才不需要 @ 本机器人即可触发；该列表必须是机器人/应用白名单的子集，留空保持原有必须 @ 的行为。
+  Slack's bot/app message whitelist gains an explicit no-mention list: an admitted bot message triggers without a mention only when its sender is also listed there. The list must be a subset of the bot/app whitelist, and an empty list keeps the original mention requirement.
+
+### Fixed / 修复
+
+- 飞书私聊表单将密钥保存到 DSH 时，仅允许发起请求的 Bot 使用，保存成功后会正确更新原卡片。已有密钥的授权请求会提示前往 DSH 确认。会话切换后，旧会话的密钥请求不会发到新会话。（#716）
+  Feishu private forms now save vault secrets for the requesting Bot only and show a successful save on the original card. Requests to use existing secrets direct you to DSH for approval. Pending secret requests stay in their original session. (#716)
+- QQ 私聊可用文字回答已同步的桌面端或自动续跑提问。无法同步时，机器人会提示到桌面端回答，避免把答案排成新任务。等待回答时，`/status`、`/help`、`/compact` 和 `/new` 会立即反馈执行结果或忙碌状态。（#718）
+  QQ private chats accept text answers to synced desktop and automatic goal questions. If the question is unavailable in QQ, the bot directs you to the desktop instead of queuing your answer as a new task. While a question is pending, `/status`, `/help`, `/compact` and `/new` respond immediately with a result or a busy notice.
+
+## [5.14.1] - 2026-12-15
+
+### Fixed / 修复
+
+- Discord 在提问或审批结束后会在交互消息下方显示后续进度和完整回答。长回答的首段和续段按顺序显示，普通对话仍在原消息中更新。（#682、#638）
+  Discord now shows progress and the complete reply below the last question or approval. Long replies appear in order from the first chunk onward. Other conversations still update the original message in place.
+- Discord 分段发送长回答时，若后续消息发送失败，已送达的内容不会重复发送。
+  If a later part of a Discord reply fails to send, the bot no longer repeats the parts already delivered.
+
+## [5.14.0] - 2026-12-13
+
+### Added / 新增
+
+- QQ 机器人可在通用设置中开启语音气泡，按时长上限回传短音频。超长或无法转换的音频仍以原文件发送。收到 QQ 提供的语音转写时，模型也能读取文字。（#661）
+  QQ bots can send short audio results as voice messages with a configurable duration limit. Longer clips and conversion failures fall back to the original file. Incoming QQ transcripts are included in model input.
+
+### Fixed / 修复
+
+- 会话列表根据会话来源显示 IM 渠道图标，插件不再给标题添加前缀。手动改名或重新加载后，图标仍可显示。（#619）
+  The session list now uses the session source for IM icons and leaves titles untouched. Icons persist across renames and reloads.
+- 开启私聊双向同步后，投递目标会列出尚未开启的全局选项，并提供直达「通用设置 → 投递」的入口。（#554）
+  Synced private chats now show which global delivery switches are off and link directly to the Delivery tab in General settings.
+- 修复飞书机器人重新加载设置后，回复内容开关未能正确显示已保存状态的问题。（#678）
+  Feishu reply content switches now show each bot’s saved settings after a reload.
+- QQ 网关拒绝新会话时，机器人会逐步延长重试间隔，保留有效令牌，并在连续五次被拒后暂停自动重试。（#621）
+  QQ bots now keep valid tokens and wait longer between attempts when the gateway refuses a new session. Automatic retries pause after five refusals.
+- WhatsApp 使用 LID 地址自聊时，机器人改用新消息发送完整回答，避免手机收不到通过编辑占位消息发送的答案。（#620）
+  WhatsApp now sends replies as new messages in LID self-chats so phones that miss edits still receive the full answer.
+- 长会话按页读取日志，标题更新复用已识别的渠道，减少内存占用和宿主卡顿。（#591）
+  Long sessions read log entries in pages and reuse the known channel on title updates to reduce memory use and stalls.
+- 模型把工具调用原文写进回复正文时，聊天中会显示提示，避免把程序和参数发到群里。（#652）
+  When a reply contains raw tool-call markup, the chat shows a notice to keep code and arguments out of the conversation.
+- 修复 Discord 等渠道在 DSH 已接收消息、提交回执却报错时误报失败并漏发回复的问题。插件按原请求标识核对会话记录，确认后继续跟踪同一轮，不重复提交。（#669）
+  Discord and other channels now check the original request ID in Session history when the submission response fails. Confirmed messages keep their original reply tracking without a second submission.
+- 修复钉钉交互式提问后最终回答可能看不到的问题。提问或审批后的回答会单独发送为文本，普通对话默认使用流式卡片，可在各机器人的通用设置中改为纯文本。（#662）
+  DingTalk sends a separate text reply after questions or approvals so the answer appears below your responses. Other turns still use streaming cards by default. You can switch each bot to plain text in General settings.
+- 修复飞书大文件上传在 15 秒时中断的问题。MP4 现在通过富文本中的视频标签回传，并在可用时显示时长。（#618）
+  Feishu uploads now allow up to 120 seconds. MP4 results appear as videos in rich text posts with their duration when available.
+- 修复模型未输出正文、未调用工具也未交付附件时仍提示完成的问题。空回合现在显示可重试的错误。（#645）
+  Completed turns with no visible text, tool activity or delivered files now report a retryable empty response.
+- 修复飞书仅 @ 模式下在机器人创建的话题中每次追问都要 @ 的问题。应用需能接收未 @ 的群消息。（#680）
+  In mention-only mode, Feishu bots that receive unmentioned group messages can now answer follow-ups in topics they opened without another mention.
+
+## [5.13.1] - 2026-12-13
+
+### Fixed / 修复
+
+- 修复飞书话题绑定的 Session 无法同步最终回答的问题。定时任务、子代理通知和 Web 发起的回答会回复到原话题。（#694）
+  Feishu Session sync now delivers final answers from scheduled tasks, subagent notices and Web turns to the original topic.
+- 修复 WhatsApp 发送一张 HD 照片时机器人回复两次的问题。机器人会跳过标清预览，只处理高清照片。（#691）
+  WhatsApp bots now skip the standard-resolution preview of an HD photo and reply only once.
+- 修复 DeepSeek Harness Desktop 0.3 中更新器无法确认当前 profile 的问题。通过 npm 安装的插件可使用内置 CLI 更新，源码链接仍受保护。
+  The updater now identifies the active profile in DeepSeek Harness Desktop 0.3 and uses the bundled CLI for npm updates. Source links remain protected.
+
+## [5.13.0] - 2026-12-12
+
+### Added / 新增
+
+- 投递目标选择器显示会话信息，支持一次勾选并创建多个目标。飞书主动投递卡片可在同一 Host 中凭签名回执和目标键更新。（#603、#657）
+  The delivery picker shows conversation details and supports creating multiple targets at once. Feishu proactive cards can be updated on the same Host with a signed receipt and target key.
+- Discord 支持通过消息按钮批准或拒绝请求，仅发起人可操作。按钮发送失败时回退到文字审批。（#572）
+  Discord lets the requester approve or reject actions using message buttons, with a text prompt as fallback.
+- QQ 可通过 `/progress` 或助手中心切换工具通知，按节流策略显示工具进度和步骤文字。接入流程可获取待验证的二维码目标。（#557、#606）
+  QQ adds throttled tool progress and step text, with notification controls in `/progress` and the assistant center. Setup exposes the pending QR verification target.
+- 微信按每条入站消息的发送额度安排文字和附件，超出额度的部分暂存在内存中，等该用户下次发消息时继续投递。（#512）
+  Weixin queues text and files beyond the per-message send budget in memory and resumes delivery when the same user sends another message.
+- Telegram 可将自动 Goal 轮次的提问同步到唯一符合条件的私聊，采用 Telegram 或 Web 最先提交的有效回答。（#701）
+  Telegram can route questions from automatic Goal turns to a single eligible DM. The first valid answer from Telegram or the Web wins.
+
+- Slack 机器人新增按频道与发送者的机器人/应用消息白名单。默认仍过滤所有 bot/app 消息；仅当消息所在频道和发送者（`bot_id`、`app_id` 或机器人用户 ID）同时命中时才接收，配置位于机器人设置的「访问设置 → 群聊」，保存后立即生效，无需重连。
+  Slack bots gain a per-channel and per-sender bot/app message whitelist. Bot and app messages stay filtered by default and are admitted only when both the channel and the sender (`bot_id`, `app_id`, or bot user ID) match. Configure it under **Access settings → Group chat**; changes apply without reconnecting.
+
+### Fixed / 修复
+
+- 飞书修复 WebSocket 半开连接重连、`/watchlist` 表单提交及最终回答段落重复出现在实时进度中的问题。（#697、#699）
+  Feishu reconnects half-open WebSockets, submits `/watchlist` selections correctly and keeps final-answer paragraphs out of live progress.
+- Telegram 群聊可识别从菜单选取的 `/cmd@bot` 为提及。修复 DSH 滚动会话标题中 IM 图标缺失的问题。（#687、#696）
+  Telegram recognizes menu-selected `/cmd@bot` commands as group mentions. IM icons appear again on scrolling DSH session titles.
+- 适配 DSH 0.3 模型目录读取，修复工作区指令影响群聊历史访问，以及 PTC 子调用审批与文件交付关联问题。生成图片缺少可识别扩展名时，按图片内容补全扩展名。（#709、#707、#702、#688）
+  Read model catalogs through the DSH 0.3 model controller, preserve group history access with workspace instructions, and correlate PTC approvals and file deliveries. Generated images with unknown or missing extensions receive a suffix based on their contents.
+
+- Telegram 私聊白名单为空时，发送任意私聊消息即可收到本人的数字 User ID 和设置指引。指引由插件本地回复，不会自动授权、创建会话或调用模型。群聊和白名单已有用户后的陌生人私聊均不会触发指引。([#705](https://github.com/xmanrui/dsh-im/issues/705))
+  When the Telegram DM allowlist is empty, any DM gets a local reply with the sender’s numeric User ID and setup instructions. It grants no access, creates no session, and makes no model call. Groups and unlisted senders after setup never receive this reply.
+
+### Security / 安全
+
+- 将构建依赖 `protobufjs` 从 7.6.5 更新至 7.6.6，修复递归转换和消息解码问题。
+  Updated the build dependency `protobufjs` from 7.6.5 to 7.6.6 to fix recursive conversion and message decoding issues.
+
+## [5.12.0] - 2026-12-05
+
+### Fixed / 修复
+
+- 飞书带标题的 `/new` 可在消息队列外处理。卡片操作超时时可回退到文字投递，后台任务完成后可向聊天发送结果。
+  Feishu handles titled `/new` commands outside the message queue, preserves text fallback when card operations time out, and delivers background job results.
+- WhatsApp 在 Web 版本遭拒时可恢复连接，并过滤控制事件。
+  WhatsApp recovers from Web version rejection and filters control events.
+
+- 微信发送 `.mp4`、`.mov` 或 `.m4v` 产物时优先使用 iLink 原生视频消息（`media_type=2`、`video_item`）。仅在服务明确拒绝原生视频时回退为文件；遇到限流、取消或投递结果不确定时不会立即重发。
+  Weixin sends `.mp4`, `.mov`, and `.m4v` artifacts as native iLink video messages (`media_type=2`, `video_item`). An explicit provider rejection can fall back to a file; rate-limited, canceled, or uncertain deliveries are not retried as files. ([#613](https://github.com/xmanrui/dsh-im/pull/613))
+
+- 目标续跑的轮次在「刚刚由 IM 消息创建/接续」时整轮静默：事件归属原先按 `#isImTurn()` 快照判断，而上一条 IM 回答还在投递、`#imTurnKeys` 尚未清空，Goal driver 已经在同一个 `turn/end` 后开了下一轮，于是这一轮被误判成 IM 回合整个丢弃——不开卡、不推工具、不推结果。现在归属由事件自身决定（`source.kind === "goal"` 才开轮，过程事件按 `turn` 精确匹配），人手回合改为只交还卡片不封卡，并在开卡前等待上一条 IM 回合封卡完成。
+  The first continuation round stayed silent when a Goal was created or continued straight out of an IM message: ownership was read from an `#isImTurn()` snapshot while the previous IM answer was still being delivered, so the round the Goal driver had already opened in the same tick was dropped as if it were an IM turn — no card, no tool progress, no result. Ownership now comes from the events themselves (`source.kind === "goal"` opens a round, process events match their `turn`), a human turn hands the card back without sealing it, and a new round waits for the previous IM turn to seal its card first.
+
+- 交接等待期间若会话已重新绑定或连接已关闭，放弃旧 Goal 的建卡，避免旧会话内容进入新绑定。
+  Recheck conversation binding and connection lifetime after handover waits so an old Goal cannot open a card after rebinding or shutdown.
 
 ### Changed / 变更
+
+- 补登 DSH `0.2.3-alpha.3` 兼容性，保留 `0.2.2-rc.5` 支持基线，并同步中英文文档。依据 dsh-im `5.11.0` 的 Host 集成、866 项针对性回归测试及飞书两轮真实对话验证；其他渠道尚未逐一完成该宿主版本的真实收发验证。
+  Registered compatibility with DSH `0.2.3-alpha.3`, retained the `0.2.2-rc.5` baseline, and synchronized both READMEs. Evidence comes from dsh-im `5.11.0` Host integration, 866 focused regression tests, and two real Feishu conversation turns; other channels have not individually undergone live send/receive validation on this host version.
+
+### Added / 新增
+
+- 飞书新增按机器人的「新会话后打开助手中心」开关，默认开启并保持现有行为：发送 `/new` 后仍会在文字回执之后补发「助手中心」卡片。关闭后 `/new` 只回复文字回执，与其他渠道一致；切换立即生效，无需重连。配置存于机器人设置（`menuOnNew`，RPC `bot.menu-on-new.set`）。
+  Feishu gains a per-bot **Open assistant center after a new Session** switch, on by default so `/new` keeps posting the Assistant center card after its text receipt. Turning it off makes `/new` reply with the text receipt only, like the other channels; the change applies immediately without reconnecting. The setting lives in bot configuration (`menuOnNew`, RPC `bot.menu-on-new.set`).
+
+- 飞书可读取合并转发记录，并在引用后续提问时带上相关上下文。Discord 将 Markdown 表格显示为对齐的代码块。
+  Feishu reads merged-forward records and includes them as context in quoted follow-ups. Discord renders Markdown tables as aligned code blocks.
+
+- 微信新增 `bot.session-binding.get` 和 `bot.session-binding.set` 管理 RPC，用于读取和切换私聊的 Session 绑定。写入复用现有会话绑定流程，仅限当前微信账号所有者的单聊及其当前工作区；归档会话、过期绑定和已绑定 DS Bot 的对话不能用此接口切换。
+  Weixin adds management RPCs `bot.session-binding.get` and `bot.session-binding.set` to read and switch private-chat Session bindings. Writes reuse the existing binding flow and are limited to the account owner’s private chat and its current workspace; archived Sessions, stale bindings, and DS Bot-managed conversations cannot be switched through this endpoint. ([#561](https://github.com/xmanrui/dsh-im/pull/561))
+
+- 新增构建期渠道选择：`DSH_IM_CHANNELS`（逗号分隔）或 `--channels=` 只把指定渠道打进 Host／Client 产物，其余渠道在构建期替换为空模块、不进入渠道列表与设置页；`npm run build:lite` 等价于只保留飞书。未设置时行为与体积不变。实测 `--channels=feishu`：Host 10.15 MB → 4.32 MB，Client 1.89 MB → 1.48 MB。
+  Added build-time channel selection: `DSH_IM_CHANNELS` (comma separated) or `--channels=` bundles only the named channels, replacing the rest with empty modules so they disappear from the channel list and the settings page; `npm run build:lite` keeps Feishu only. Unset keeps today's behavior and size. Measured with `--channels=feishu`: Host 10.15 MB → 4.32 MB, Client 1.89 MB → 1.48 MB.
+
+## [5.11.0] - 2026-12-03
+
+### Added / 新增
+
+- 新增按 bot 的「投递内容」开关：过程正文、工具步骤、思考过程三项互相独立、默认全开。关闭后该渠道不再推送对应内容，最终回答始终发送；关闭「过程正文」时最终回答也只取最后一次工具调用之后的助手正文，等价于把 QQ 专属的 `finalAnswerOnly` 开放给所有渠道。配置存于跨渠道共用的 bot 设置，仅在「机器人通用设置」一处可见，对全部 IM 渠道生效；超时补发沿用同一口径。（[#343](https://github.com/xmanrui/dsh-im/issues/343)）
+  Added per-bot Reply content switches — process prose, tool steps and reasoning — independent and all on by default. A switched-off part is no longer pushed to that bot while the final answer is always delivered; hiding process prose also restricts the delivered answer to the assistant text after the last tool call, which is exactly the QQ-only `finalAnswerOnly` rule made available to every channel. The setting lives in the shared per-bot configuration and appears once under General bot settings, applying to all IM channels; deferred background delivery follows the same rule. ([#343](https://github.com/xmanrui/dsh-im/issues/343), [#633](https://github.com/xmanrui/dsh-im/pull/633))
+
+- 新增 `/sessionarchive <Session ID>`（别名 `/sessarchive`）：通过 Discord 等渠道触发 DSH 的会话归档（`workspace.archiveSession`）。传序号只做预览（标题、工作区、ID），不会执行归档——会话列表随新会话出现而位移，按序号直接归档会归档到错误会话；破坏性操作必须点名完整 ID。机器人只负责解析目标并转达 Host 结果，拒绝归档本对话当前绑定的会话与已归档会话；`--stop` 让 Host 先停止该会话正在运行的任务。归档后的会话不再出现在默认的 `/sessionlist`。
+  Added `/sessionarchive <Session ID>` (alias `/sessarchive`) to trigger DSH Session archiving; a numerical argument only previews the Session behind that index (title, workspace, ID) and never archives, because the list shifts and archiving by index would hit the wrong Session — destructive actions must name the full ID (`workspace.archiveSession`) from the chat. The bot only resolves the target and relays the Host result; it refuses the Session this chat is bound to and one that is already archived, and `--stop` lets the Host stop that Session's running work. Archived Sessions leave the default `/sessionlist`. ([#526](https://github.com/xmanrui/dsh-im/pull/526))
+
+- `/sessionlist --all` 跨工作区汇总列出会话，每个工作区默认显示 10 个并可用 `--limit N` 调整；单个工作区读取失败时跳过该分组并提示未包含的工作区数量，无效会话记录只跳过该行，均不影响其余结果。`/sessionlist` 用「（当前绑定）」标出本对话已绑定的会话，生产作用域也能正确读取该标记。`/session <关键词>` 按标题不区分大小写模糊匹配：仅在当前对话有效工作区内唯一命中时直接绑定；唯一命中位于其他工作区、命中多个、或部分工作区读取失败时只列出候选并要求完整 Session ID，避免误切换 bot 工作区并清除其他聊天的旧绑定；零命中保留原有按 Session ID 绑定的行为。标题关键词限制为单个连续词，未知旗标返回用法；对话专属工作区目录已不存在时回退到 bot 默认工作区。全部新增文案已同步英文与俄文词典。
+  `/sessionlist --all` summarizes sessions across all workspaces, 10 per workspace unless `--limit N` says otherwise. A workspace whose list cannot be read is skipped and the number of omitted workspaces is reported; invalid session rows are skipped individually without hiding the rest. `/sessionlist` marks the session this chat is already bound to, and the production scope now exposes that binding correctly. `/session <keyword>` matches session titles case-insensitively and binds directly only when a single match is in the conversation's effective workspace. A unique match in another workspace, several matches, or a partial search list candidates and require the full Session ID, so an accidental keyword cannot move the bot workspace and clear other chats' bindings. When nothing matches, the previous Session-ID behaviour is preserved. Keywords are limited to a single token, unknown flags return usage, and a missing conversation workspace directory falls back to the bot default. Every new string ships with English and Russian translations. ([#526](https://github.com/xmanrui/dsh-im/pull/526))
+
+- 新增按会话的会话导航：`/ls`（别名 `/list`）列出本会话的会话环，`●` 已绑定、`←` 是 `/prev` 目标、`→` 是 `/next` 目标、`⇄` 两者兼有、`✕` 不可用；`/go <n> [文字]` 绑定到第 n 项，可选文字随后作为普通消息提交；`/prev`、`/next` 沿访问轨迹前后切换并跳过失效条目；`/drop <n>` 只在本会话里遗忘条目，不动已绑定项也不过问 Harness 会话；`/title [n] [文字]` 重命名绑定会话或环中第 n 项；`/tail [n] [条数] [文件]`（别名 `/peek`）只读预览最近消息，指定文件时把会话导出为 Markdown；`/fork [标题]` 在最后一个已完成回合处分叉并把会话绑到新分支；`/new [标题]` 立即新建并绑定。序号按会话（论坛群按话题）独立、单调递增、绝不复用，`/drop` 故意留洞让旧引用继续有效；用户自己设的标题不会被 Host 或首句自动标题覆盖。
+  Per-chat session navigation: `/ls` (alias `/list`) shows the chat's session ring — `●` bound, `←` the `/prev` target, `→` the `/next` target, `⇄` both, `✕` unavailable; `/go <n> [text]` binds ring entry n and optionally submits the trailing text as a normal message; `/prev` and `/next` walk the visit trail and skip dead entries; `/drop <n>` forgets an entry in this chat only, never the bound one and never the Harness Session; `/title [n] [text]` renames the bound Session or ring entry n; `/tail [n] [count] [file]` (alias `/peek`) previews the last messages and exports the Session as Markdown when a file is named; `/fork [title]` branches at the last completed turn and binds the branch; `/new [title]` creates and binds a Session immediately. Ring numbers are per chat (per topic in forum groups), monotonic and never reused — `/drop` leaves a hole on purpose so old references keep meaning — and a title the user set is never overwritten by the Host or by first-prompt auto-titling.（[#509](https://github.com/xmanrui/dsh-im/pull/509)）
+
+- 机器人页工具栏新增「会话历史」，点开是独立的只读主面板，不占侧边栏也不加设置开关：列出绑定到 IM 机器人的 DSH 会话（含旧版飞书状态，按生产口径归一身份），点进去可看用户与助手正文、复制会话 ID、刷新、向前翻页，两处都能「返回机器人」，记录页还能「返回列表」。复用管理 RPC 与 `sessionQuery`，中英俄三语文案齐全；必须 `channel`、`key`、`botId`、`sessionId` 四项绑定完全匹配才读取，并过滤系统提示、思考过程、工具调用与被替换的表面事件。
+  The bots page toolbar gains Session history — a separate read-only main panel with no permanent sidebar entry and no new settings switch. It lists the DSH Sessions bound to IM bots (including legacy Feishu state, with production-compatible identity normalization); opening one shows user and assistant text, copyable Session IDs, refresh and earlier-message pagination, with Back to IM bots in both places and Back to list in the transcript. It reuses the management RPC and `sessionQuery`, ships Chinese, English and Russian text, requires a complete matching `channel`/`key`/`botId`/`sessionId` binding, and filters system prompts, reasoning, tool calls and replaced surface events.（[#534](https://github.com/xmanrui/dsh-im/pull/534)）
+
+- 访问策略新增按命令白名单 `commandAllowlist`：某用户被禁止执行命令时，`open.commandAllowlist` 或该用户自己的 `commandAllowlist` 里列出的命令仍然放行，`canExecuteCommands: true` 依旧是最高优先、所有者保留全部命令。命令名取首个词、去掉前导 `/`、转小写后比较，`/SessionList --limit 5` 归一成 `sessionlist`；设置界面按作用域与按用户两处可配，中英俄文案齐全。
+  Access policy gains an optional per-command allowlist: when a user may not execute commands, a command whose canonical name appears in `open.commandAllowlist` or that user's own `commandAllowlist` is still admitted, while `canExecuteCommands: true` keeps winning so the owner retains every command. Names are the first token with an optional leading `/` normalized to lower case (`/SessionList --limit 5` becomes `sessionlist`), and the settings UI exposes both the scope-level and per-user lists with Chinese, English and Russian text.（[#623](https://github.com/xmanrui/dsh-im/pull/623)）
+
+### Changed / 变更
+
+- 适配 DSH `0.2.2-rc.5`：`dsh.compatibility` 基线改到本次验证的宿主版本并登记为兼容，`dsh.client.inject` 换成 0.2.2-rc.5 Web profile 真实存在的客户端行（`@deepseek-ai/dsh-client-ui-renderer` 提供槽位服务、`@deepseek-ai/dsh-client-ui-workspace` 提供工作区服务）。`@deepseek-ai/dsh-client-runtime` 自 0.1.1-rc.2 后不再发布、`@deepseek-ai/dsh-client-ui-slots` 不是可加载的客户端行，旧声明会让客户端行等一个永远不会到达的依赖。设置页的版本兼容说明补上当前基线，`test/package-client-inject.test.mjs` 锁定清单，`scripts/verify-package.mjs` 校验基线与退役包名。Host 侧的 Typert 网关入口、`session.follow/list/page/projections`、`workspace.follow`、`llm.models` 与 `connection.createPeer`/`createSharedFetchHandler`/`fetch.register` 已在 0.2.2-rc.5 上实测通过。
+  Adapt to DSH `0.2.2-rc.5`: the `dsh.compatibility` baseline now names the host version this build was verified against and lists it as compatible, and `dsh.client.inject` names client rows that actually exist in the 0.2.2-rc.5 Web profile (`@deepseek-ai/dsh-client-ui-renderer` provides the slot service, `@deepseek-ai/dsh-client-ui-workspace` the workspace service). `@deepseek-ai/dsh-client-runtime` stopped publishing after 0.1.1-rc.2 and `@deepseek-ai/dsh-client-ui-slots` is not a loadable client row, so the old entries left the client row waiting for a dependency that never arrives. The settings update panel documents the current baseline, `test/package-client-inject.test.mjs` pins the list, and `scripts/verify-package.mjs` checks the baseline plus the retired names. On the Host side the Typert Gateway entry points, `session.follow/list/page/projections`, `workspace.follow`, `llm.models`, and `connection.createPeer`/`createSharedFetchHandler`/`fetch.register` were exercised against 0.2.2-rc.5. ([#627](https://github.com/xmanrui/dsh-im/pull/627))
 
 - `/sessionlist` 与 `/sessionlist --all` 默认不再列出已归档会话，只提示隐藏了几条；新增 `--archived` 把它们列在末尾且不编号。序号只对应可按下标绑定的未归档会话，归档会话仍可用完整 Session ID 绑定。
   `/sessionlist` and `/sessionlist --all` no longer list archived Sessions by default; they report how many were hidden, and the new `--archived` flag appends them unnumbered. Indices only cover the non-archived Sessions that `/session N` can bind; archived Sessions remain bindable by full Session ID.
@@ -19,10 +177,36 @@ This file records the notable changes in each dsh-im release. Its format follows
 - `/session` 新增短别名 `/sess`：部分客户端有同名原生斜杠命令会抢占输入框，被抢时改用 `/sess` 即可，参数与行为完全一致（Session ID、工作区序号、标题关键词）。`/sess` 列在 `/help` 里，原生命令菜单只注册主命令。
   `/session` gains the short alias `/sess`: some clients own a native slash command of the same name and grab the input box, so `/sess` takes exactly the same arguments (Session ID, workspace index, title keyword) and behaves identically. It appears in `/help` while the native menu registers the primary name only.
 
+- 九个自己组装 production controller、直接读 bot 状态的渠道（钉钉、飞书、Matrix、QQ、Slack、企业微信、企微应用、微信、WhatsApp）现在也会在会话绑定瞬间同步播报 `dsh-im/session-pre-bind`，并把 bot 状态预热给同步的 `describeConversationSync` 查询。此前这些渠道的每次会话都解析成 `unknown`，依赖会话身份的规则（人设、虚拟用户、按用户记忆、权限）首轮就取不到上下文；Telegram、Discord、邮件与 iMessage 本就走共享路径，行为不变。
+  The nine channels that assemble their own production controller and read bot state directly — DingTalk, Feishu, Matrix, QQ, Slack, WeCom, WeCom app, Weixin and WhatsApp — now announce `dsh-im/session-pre-bind` synchronously the moment a conversation binds and warm the bot state for `describeConversationSync`. Previously every Session on those channels resolved as `unknown`, so conversation-dependent rules (persona, virtual user, per-user memory, permissions) were missing on the very first turn; Telegram, Discord, email and iMessage already used the shared path and are unchanged.（[#539](https://github.com/xmanrui/dsh-im/pull/539)）
+
 ### Fixed / 修复
 
+- 锁文件中的 `ws` 更新至 8.23.1，修复自动 pong 响应导致的内存耗尽风险（GHSA-37g9-w4hg-h9qr）。
+  Update the locked `ws` dependency to 8.23.1 to fix memory exhaustion from automatic pong responses (GHSA-37g9-w4hg-h9qr).
+
+- 修复 DSH 0.2.3 / Cordis 4.2 的根上下文访问：优先通过 `Symbol.for('cordis.root')` 解析，并保留旧版兼容路径，恢复渠道启动及会话同步；管理 RPC 正确读取受保护的服务 getter。
+  Resolve the root context through the Cordis symbol with a guarded legacy fallback, restoring channel startup and session sync on DSH 0.2.3 / Cordis 4.2; management RPC now reads guarded service getters correctly.
+- 新建 Telegram 机器人默认使用私聊和群聊发送者白名单，绑定中断后也能恢复安全默认值；已有保存策略保持不变。修复私聊话题的会话投递，并显式传递忙碌时的 steer/queue 设置。
+  New Telegram bots default to sender allowlists for private chats and groups, including interrupted onboarding recovery; saved policies remain intact. Session delivery now supports private topics and explicitly forwards the configured busy-message mode.
+- 钉钉群聊持久化最近发送者身份；企微引用文件可作为附件下载；飞书实时思考模式不再额外发送上下文注入提示。
+  Persist the latest sender identity in DingTalk groups, download quoted WeCom files as reply attachments, and suppress standalone context-injection notices in Feishu live-thinking mode.
+- 安装与卸载前检查 pnpm 主版本和已有模块布局，兼容 JSON/YAML 清单及 Windows 命令垫片，遇到不匹配时提供对应修复提示。
+  Installation and removal check the pnpm major version against the existing module layout, supporting JSON/YAML manifests and Windows command shims with actionable mismatch guidance.
+- 修复 Discord、Slack、Matrix 重试及 `/status` 超时等待在事件循环空闲时提前结束的问题；CI 现在检查已提交构建产物与源码一致。
+  Keep awaited retry and status-deadline timers active when the event loop is otherwise idle; CI now checks committed bundles against source.
+
+- 每次失败的回合都会在 `<DSH_HOME>/.dsh-im/failures.jsonl` 追加一行，带用户能引用的参考号与分类详情（错误码、原因、渠道、provider 错误码如 `STREAM_CLOSED`/`MALFORMED_RESPONSE`）。此前参考号只出现在控制台日志里，从桌面图标启动、没有捕获 stdout 时，用户回报的 `MF-…` 号在磁盘上查不到任何对应记录；文件按 2 MB 轮换保留一代，写入失败不影响向用户上报失败。
+  Every failed turn now appends one line to `<DSH_HOME>/.dsh-im/failures.jsonl`, carrying the reference id the user can quote back plus the classified detail (code, reason, channel, provider code such as `STREAM_CLOSED`/`MALFORMED_RESPONSE`). Previously the id only existed on the console, so a desktop app with no captured stdout had nothing on disk to match a reported `MF-…` id against; the file rotates at 2 MB keeping one previous generation, and a failed write never masks the failure being reported.
+- 模型轮次失败时，DSH 报告的 provider 错误码（`ACCOUNT_QUOTA` 余额不足、`PI_AI_ERROR` 上游服务异常、`INVALID_REQUEST` 请求被拒）此前不在映射表内，这类失败一律落到「任务未完成，暂时无法确定原因」的兜底提示；现在分别提示「额度或余额不足」「模型服务暂时异常」「模型请求被服务拒绝（可能是上下文过长或该模型当前不可用）」。诊断详情也不再丢弃这类大写 provider 错误码，复制诊断信息时能看到真实服务返回码，而不再只有 `reason: unknown`。
+  A failed model turn whose provider code DSH reports as `ACCOUNT_QUOTA` (balance exhausted), `PI_AI_ERROR` (upstream provider error) or `INVALID_REQUEST` (request rejected) used to fall through to the generic "the cause is unknown" notice, because those codes were missing from the provider-failure table. They now name their cause: an exhausted quota, a temporarily unavailable model service, or a request the service rejected (the context may be too long, or that model may be unavailable). The diagnostic details no longer drop such uppercase provider codes either, so the copied diagnostics carry the real service code instead of `reason: unknown` alone.
+- 富文本消息不再把 `<`、`>`、`&` 转成 HTML 实体：链路里没有任何一方会解码实体，Telegram 直接把它们显示成 `&lt;`、`&gt;`、`&amp;`，于是 `<dsh_say>` 到屏幕上是 `&lt;dsh_say&gt;`，链接里的 `?a=1&b=2` 成了 `?a=1&amp;b=2`。现在改用 Markdown 的写法 `\<`、`\>`（这是“字符而不是标签”的意思），`&` 保持原样。
+  Rich messages no longer turn `<`, `>` and `&` into HTML entities. Nothing in the chain decodes entities, so Telegram showed them literally: `<dsh_say>` arrived as `&lt;dsh_say&gt;` and `?a=1&b=2` as `?a=1&amp;b=2`. They are now written as `\<` and `\>` — markdown's way of saying "a character, not a tag" — and `&` is left alone.
+- QQ 引用消息里的图片与文件此前从未交给 Harness：`qqReplyReference` 把它们降级成 `{kind, name}`，而共享语义层只为引用文件预留了 `replyTo.files` 一个入口，图片没有任何入口。现在 `qqReplyReference` 会为带下载地址的引用附件生成惰性源，按类型放进 `replyTo.images` / `replyTo.files`（最多 4 个）；共享层的 `promptContentForInboundMessage()` 把 `replyTo.images` 并进当前消息的 `images`，与直发图片走同一条按需下载管线，引用文件则在接收时预取以避开 URL 过期。引用语音与视频仍只保留名称（语音本就有 ASR 识别文字）。引用块文案不变（不含下载地址），本地命令与交互路由仍只看当前消息的直发媒体。
+  Quoted images and files from QQ were never handed to the Harness: `qqReplyReference` degraded them to `{kind, name}`, and the shared semantic layer only had a `replyTo.files` slot — images had no entry at all. `qqReplyReference` now builds lazy sources for quoted attachments that carry a download URL and files them under `replyTo.images` / `replyTo.files` (at most four), `promptContentForInboundMessage()` merges `replyTo.images` into the current message's `images` so the Harness downloads them like freshly sent pictures, and quoted files are prefetched on receipt so their short-lived URLs do not expire in the queue. Quoted voice and video stay name-only, since a voice quote already contributes its ASR transcript. The quote block text is unchanged and carries no download URL, and local command/interaction routing still sees only the media the user sent just now.
+
 - 飞书过程卡的最终答案若包含指向本地文件的 Markdown 图片（如 `![标题画面](/tmp/host_13.png)`），飞书会以 `230099 / 200570` 拒绝整张卡，卡片从此冻结在「运行中」；目标续跑轮由于没有第二条投递路径，本轮答案也会一并丢失。现在这类图片在写入卡片前降级为 caption 文本（判据是「飞书能否渲染」：只有 `http(s)` 地址与 `img_key` 保留，绝对路径、`file:`、Windows 盘符、裸相对路径如 `06-log/shot.png`、`data:` URI 都降级），目标轮封卡失败时还会用纯文本回复补投本轮答案，并记录封卡失败的日志。方案见 `docs/方案/飞书过程卡本地图片降级与封卡回退方案.md`。
-  When a Feishu step card's final answer carried a Markdown image pointing at a local file (e.g. `![screenshot](/tmp/host_13.png)`), Feishu rejected the whole card update with `230099 / 200570` and the card froze at "running"; a Goal round then lost its answer too, because it has no second delivery path. Local image targets are now degraded to their caption before the text reaches the card — the rule is "can Feishu render it": only `http(s)` URLs and `img_key`s survive, while absolute paths, `file:` URLs, Windows drives, bare relative paths such as `06-log/shot.png` and `data:` URIs degrade, a Goal round whose card cannot be sealed posts its result as a plain reply, and the skipped seal is logged. See `docs/方案/飞书过程卡本地图片降级与封卡回退方案.md`.
+  When a Feishu step card's final answer carried a Markdown image pointing at a local file (e.g. `![screenshot](/tmp/host_13.png)`), Feishu rejected the whole card update with `230099 / 200570` and the card froze at "running"; a Goal round then lost its answer too, because it has no second delivery path. Local image targets are now degraded to their caption before the text reaches the card — the rule is "can Feishu render it": only `http(s)` URLs and `img_key`s survive, while absolute paths, `file:` URLs, Windows drives, bare relative paths such as `06-log/shot.png` and `data:` URIs degrade, a Goal round whose card cannot be sealed posts its result as a plain reply, and the skipped seal is logged. See `docs/方案/飞书过程卡本地图片降级与封卡回退方案.md`. ([#518](https://github.com/xmanrui/dsh-im/pull/518))
 
 - `/session <关键词>` 不再接管已归档会话：归档会话不参与标题搜索，只有归档标题命中时会列出这些会话并要求改用完整 Session ID；用完整 ID 绑定归档会话的行为保持不变。
   `/session <keyword>` no longer takes over archived Sessions: they are excluded from title search, an answer that matches only archived titles names them and asks for the full Session ID, and binding an archived Session by its full ID keeps working.
@@ -32,11 +216,26 @@ This file records the notable changes in each dsh-im release. Its format follows
 
 - 修复会话选择的完整 ID 优先级与标题绑定隔离：无前缀 ID 的精确匹配不再受标题内容或候选数量限制；在对话专属工作区内按标题绑定时保留 bot 默认目录及其他聊天的绑定，搜索期间工作区变化则拒绝旧选择。飞书接入 `/sessionlist --all` 汇总及卡片当前绑定标记；汇总跳过无效记录时保留原始序号，确保与 `/session N` 一致。
   Session selection now resolves exact non-prefixed IDs independently of titles and the candidate cap. Binding by title in a conversation workspace preserves the bot default and other chats' bindings, and rejects selections if the workspace changes during the search. Feishu now handles `/sessionlist --all` and marks the bound session in cards. Skipping invalid rows in summaries preserves the original indices used by `/session N`.
+- 企业微信收到文件或图片时，若 Host 上的企微 SDK 下载报 `Protocol "https:" not supported. Expected "http:"`（axios 落到了 HTTP 客户端），现在改用 `fetch` 下载并按 `aeskey` 解密，附件不再整体失败；SDK 能正常下载的环境行为不变。 ([#656](https://github.com/xmanrui/dsh-im/issues/656))
+  When the WeCom SDK on the Host failed the download with `Protocol "https:" not supported. Expected "http:"` (axios resolved to the HTTP client), inbound files and images are now fetched and decrypted with their `aeskey` instead of being dropped, while environments where the SDK download works keep the current behaviour. ([#656](https://github.com/xmanrui/dsh-im/issues/656))
 
-### Added / 新增
+- 飞书关闭过程展示、卡片建不出来或最终封存失败时，最终答案的降级投递改为优先发 Markdown 富文本 `post`，平台拒绝富文本才退回纯文本，不再把 Markdown 源码直接摊给用户。长代码块按完整序列化后的 24,000 字节上限分段，重新打开代码围栏并计入中文、Emoji 与 JSON 转义，修好了分段后丢缩进、后续消息缺围栏的问题；投递失败不会再次向模型提交请求，话题路由与文件交付保持原流程。
+  When a Feishu step card is unavailable — process display off, card creation failed or sealing failed — the final answer's fallback delivery now prefers a Markdown-rich `post` and only falls back to plain text if the platform rejects rich text, so Markdown source is no longer dumped on the user. Long code blocks are split against a 24,000-byte budget measured on the fully serialized post, re-opening the code fence and counting Chinese, emoji and JSON escaping, which fixes lost indentation and messages that lost their fence after a split. A failed delivery never re-submits the request, and topic routing and file delivery keep their existing flow.（[#399](https://github.com/xmanrui/dsh-im/pull/399)）
 
-- `/sessionlist --all` 跨工作区汇总列出会话，每个工作区默认显示 10 个并可用 `--limit N` 调整；单个工作区读取失败时跳过该分组并提示未包含的工作区数量，无效会话记录只跳过该行，均不影响其余结果。`/sessionlist` 用「（当前绑定）」标出本对话已绑定的会话，生产作用域也能正确读取该标记。`/session <关键词>` 按标题不区分大小写模糊匹配：仅在当前对话有效工作区内唯一命中时直接绑定；唯一命中位于其他工作区、命中多个、或部分工作区读取失败时只列出候选并要求完整 Session ID，避免误切换 bot 工作区并清除其他聊天的旧绑定；零命中保留原有按 Session ID 绑定的行为。标题关键词限制为单个连续词，未知旗标返回用法；对话专属工作区目录已不存在时回退到 bot 默认工作区。全部新增文案已同步英文与俄文词典。
-  `/sessionlist --all` summarizes sessions across all workspaces, 10 per workspace unless `--limit N` says otherwise. A workspace whose list cannot be read is skipped and the number of omitted workspaces is reported; invalid session rows are skipped individually without hiding the rest. `/sessionlist` marks the session this chat is already bound to, and the production scope now exposes that binding correctly. `/session <keyword>` matches session titles case-insensitively and binds directly only when a single match is in the conversation's effective workspace. A unique match in another workspace, several matches, or a partial search list candidates and require the full Session ID, so an accidental keyword cannot move the bot workspace and clear other chats' bindings. When nothing matches, the previous Session-ID behaviour is preserved. Keywords are limited to a single token, unknown flags return usage, and a missing conversation workspace directory falls back to the bot default. Every new string ships with English and Russian translations.
+- 微信渠道的 `/plan`、`/goal` 不再被当成普通消息丢给模型：两者改走 `/compact`、`/clear` 已有的按名委派路径，交给 Host 命令网关执行。`/plan`、`/plan off`、`/plan <说明>`、`/goal`、`/goal <目标>`、`/goal clear|edit|pause|resume` 按整行匹配，结果原样回显，Host 未注册时明确提示；两者同时纳入共享本地命令的权限判定，没有命令权限的用户无法借此绕开访问策略。
+  Weixin no longer hands `/plan` and `/goal` to the model as ordinary text: both go through the same by-name delegation path `/compact` and `/clear` already use, executed by the Host command gateway. `/plan`, `/plan off`, `/plan <note>`, `/goal`, `/goal <objective>` and `/goal clear|edit|pause|resume` match on the whole line, the result is echoed as-is, and an unregistered command says so. Both are also counted as shared local commands for permission checks, so a user without command permission cannot route around the access policy.（[#515](https://github.com/xmanrui/dsh-im/pull/515)）
+
+- 机器人页的「会话历史」入口由文字按钮改为与其他工具栏图标一致的会话图标，沿用通用设置的 30×30 按钮样式、悬停效果与键盘焦点描边，保留本地化无障碍名称，并在悬停或键盘聚焦时显示提示。
+  The Session history action on the bots page is a conversation icon in line with the neighbouring toolbar icons instead of a wider text button, sharing General settings' 30×30 styling, hover treatment and keyboard focus outline, keeping its localized accessible name and showing a tooltip on hover or keyboard focus.（[#546](https://github.com/xmanrui/dsh-im/pull/546)）
+
+- 转发给机器人的飞书卡片此前只交出头像标题、正文没人读，机器人把它当成空消息回「只支持文本、图片和文件」，而引用同一张卡片却正常。现在把引用路径里已评审过的重新读取抽成 `loadCardMessage()`，入站卡片以 `card.load()` 暴露同一能力，并在命令识别与访问检查之前把正文合并进消息内容；同步的 `content` 仍是标题，取不到正文时行为不变，错误仍按 `permission-denied`、`not-delivered`、`not-found`、`deleted` 映射。
+  A Feishu card forwarded to the bot used to deliver only its header title, so the body was never read and the bot answered "only text, images and files are supported" as if the message were empty, while quoting the same card worked. The reviewed re-read from the quote path is now `loadCardMessage()`, inbound cards expose it as `card.load()` in the same shape as `replyTo.load()`, and the body is merged into the message content before command detection and access checks; the synchronous `content` stays the header title so nothing changes when the extra read is unavailable, and errors keep their `permission-denied`, `not-delivered`, `not-found` and `deleted` mapping.（[#628](https://github.com/xmanrui/dsh-im/pull/628)）
+
+- 模型因内容安全拒答时明确归类为 `MODEL_CONTENT_REJECTED`，不再报成 `MODEL_STREAM` 或 `INTERNAL_UNKNOWN` 并提示「请重试」——同样的请求重试还是会被拒。DSH 0.2.3+ 的 `CONTENT_REFUSED` 直接映射；更早版本只有 `MALFORMED_RESPONSE` 的错误文本确实点名 refusal 停止原因时才按拒答处理，真正的中断与格式错误仍留在 `MODEL_STREAM`。
+  A provider content-safety refusal is now classified as `MODEL_CONTENT_REJECTED` instead of `MODEL_STREAM` or `INTERNAL_UNKNOWN` with a "please retry" hint that an identical retry cannot satisfy. DSH 0.2.3+ surfaces `CONTENT_REFUSED`, which maps directly; on earlier releases `MALFORMED_RESPONSE` counts as a refusal only when the error text actually names the refusal stop reason, so genuine stream and format failures keep `MODEL_STREAM`.（[#640](https://github.com/xmanrui/dsh-im/pull/640)）
+
+- IM 会话里模型调用核心工具 `present` 时，工具结果与卡片都正常、文件却永远不送达，而且没有任何报错——`deliverables/presented` 事件只落在会话日志里没人消费，而 IM 会话的工具表里 `present` 与 `dsh_im_return_file` 并存，模型选了前者就静默丢文件。现在按 `dsh_im_return_file` 完全相同的快照流程把它登记进投递表，按答案里的顺序提交，回合结束前等齐在途快照；没有 IM 投递消费者时只记一条 warn，不影响答案，`present` 工具本身与核心事件格式都未改动。
+  When the model called the core `present` tool in an IM Session, the tool result and the card looked right but the files were never delivered and nothing reported an error: the `deliverables/presented` event landed in the Session log with no consumer, and because `present` and `dsh_im_return_file` both sit in the IM tool table, choosing the first silently dropped the files. Those files are now adopted into the delivery registry through the same snapshot flow `dsh_im_return_file` uses, committed in answer order, and the turn waits for in-flight snapshots before delivering; with no IM delivery consumer it logs one warning and leaves the answer alone, and neither the `present` tool nor the core event format changed.（[#563](https://github.com/xmanrui/dsh-im/pull/563)）
 
 ## [5.10.0] - 2026-11-04
 
@@ -2211,7 +2410,13 @@ Thanks to [@Dong09](https://github.com/Dong09) for the Matrix conversation-conte
 - 改进 npm 发布包结构，保留 CLI 入口并避免安装脚本拦截。
   Improved npm package contents to preserve the CLI entry point and avoid install-script blocking.
 
-[Unreleased]: https://github.com/xmanrui/dsh-im/compare/v5.10.0...HEAD
+[Unreleased]: https://github.com/xmanrui/dsh-im/compare/v5.14.1...HEAD
+[5.14.1]: https://github.com/xmanrui/dsh-im/compare/v5.14.0...v5.14.1
+[5.14.0]: https://github.com/xmanrui/dsh-im/compare/v5.13.1...v5.14.0
+[5.13.1]: https://github.com/xmanrui/dsh-im/compare/v5.13.0...v5.13.1
+[5.13.0]: https://github.com/xmanrui/dsh-im/compare/v5.12.0...v5.13.0
+[5.12.0]: https://github.com/xmanrui/dsh-im/compare/v5.11.0...v5.12.0
+[5.11.0]: https://github.com/xmanrui/dsh-im/compare/v5.10.0...v5.11.0
 [5.10.0]: https://github.com/xmanrui/dsh-im/compare/v5.9.1...v5.10.0
 [5.9.1]: https://github.com/xmanrui/dsh-im/compare/v5.9.0...v5.9.1
 [5.9.0]: https://github.com/xmanrui/dsh-im/compare/v5.8.0...v5.9.0

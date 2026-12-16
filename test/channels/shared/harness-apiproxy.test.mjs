@@ -432,6 +432,39 @@ test('ask uses an initially empty in-process mux and correlates replies with its
   assert.equal(host.streams.size, 0, 'ask completion must dispose its mux subscription');
 });
 
+test('reasoning alone is empty even with tools on another turn, but this turn’s tools still count', async () => {
+  for (const activity of [
+    null,
+    { type: 'tool/call', data: { name: 'read' } },
+    { type: 'tool/result', data: { callId: 'call' } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', name: 'read' }] } } },
+    { type: 'tool/ptc-dispatch-start', data: { subCallId: 'subcall', name: 'read' } },
+    { type: 'tool/code-dispatch-start', data: { subCallId: 'code', name: 'read' } },
+  ]) {
+    const host = hostFixture();
+    host.onPrompt = (rpcId) => {
+      const events = [
+        { type: 'turn/start', data: { turn: 2 } },
+        { type: 'user/message', data: { turn: 2, source: { rpcId } } },
+        { type: 'tool/call', data: { turn: 1, name: 'other' } },
+        { type: 'assistant/message', data: { turn: 2, step: 1, message: {
+          content: [{ type: 'reasoning', text: 'private reasoning' }],
+        } } },
+        ...(activity ? [{ type: activity.type, data: { turn: 2, ...activity.data } }] : []),
+        { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } },
+      ];
+      events.forEach((event, seq) => host.append({ ...event, seq }));
+    };
+    const answer = localClient(host.apiProxy).ask('session', 'hello', {
+      onInteraction: () => {}, finalAnswerOnly: true, timeoutMs: 1_000,
+    });
+    if (activity) assert.equal(await answer, '本轮处理已结束，没有文本回复。');
+    else await assert.rejects(answer, { code: 'model-empty-response' });
+    assert.equal(host.prompts.length, 1);
+    assert.equal(host.streams.size, 0);
+  }
+});
+
 for (const finalAnswerOnly of [false, true]) {
 for (const finalText of ['Answer', '']) {
   test(`ask selects final text without losing progress (finalOnly=${finalAnswerOnly}, empty=${!finalText})`, async () => {
@@ -577,3 +610,43 @@ test('different Hosts never share interaction claims, even with identical sessio
   }
   assert.ok(hosts.every((host) => host.streams.size === 0));
 });
+
+test('reply content switches drop the parts a bot does not want without keeping process prose in the answer', async () => {
+  const host = hostFixture();
+  let turn = 0;
+  let seq = 0;
+  host.onPrompt = (rpcId) => {
+    turn += 1;
+    host.append({ type: 'turn/start', seq: seq++, data: { turn } });
+    host.append({ type: 'user/message', seq: seq++, data: { turn, source: { rpcId } } });
+    host.append({ type: 'assistant/message', seq: seq++, data: {
+      turn, step: 0, message: { content: [{ type: 'text', text: 'Checking' }, { type: 'tool-call', name: 'bash' }] },
+    } });
+    host.append({ type: 'tool/call', seq: seq++, data: { turn, step: 0, name: 'bash' } });
+    host.append({ type: 'assistant/message', seq: seq++, data: {
+      turn, step: 1, message: { content: [{ type: 'text', text: 'Answer' }] },
+    } });
+    host.append({ type: 'turn/end', seq: seq++, data: { turn, reason: { kind: 'completed' } } });
+  };
+  const client = localClient(host.apiProxy);
+  const ask = async (replyContent) => {
+    const updates = [];
+    const answer = await client.ask('session', 'hello', {
+      replyContent, progressMode: 'all', onUpdate: (update) => updates.push(update),
+      onInteraction: () => {}, timeoutMs: 1000,
+    });
+    return { answer, updates };
+  };
+
+  const answerOnly = await ask({ narration: false, tools: false, thinking: true });
+  assert.equal(answerOnly.answer, 'Answer', 'hidden process prose never leaks back through the answer');
+  assert.equal(answerOnly.updates.some((update) => update.type === 'tool'), false);
+  assert.equal(answerOnly.updates.some((update) => update.type === 'assistant-message'), false);
+  assert.equal(answerOnly.updates.some((update) => update.type === 'text'), false);
+
+  const stepsWithoutTools = await ask({ narration: true, tools: false, thinking: true });
+  assert.equal(stepsWithoutTools.updates.some((update) => update.type === 'tool'), false, 'tool traffic is switchable on its own');
+  assert.equal(stepsWithoutTools.updates.some((update) => update.type === 'assistant-message' && update.text === 'Checking'), true);
+  assert.equal(stepsWithoutTools.answer, ['Checking', 'Answer'].join('\n\n'));
+});
+

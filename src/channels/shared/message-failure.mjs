@@ -23,7 +23,18 @@ const PROVIDER_FAILURES = Object.freeze({
   MALFORMED_RESPONSE: 'MODEL_STREAM',
   EMPTY_RESPONSE: 'MODEL_EMPTY_REPLY',
   CONTENT_FILTER: 'MODEL_CONTENT_REJECTED',
+  CONTENT_REFUSED: 'MODEL_CONTENT_REJECTED',
   UNSUPPORTED_CONTENT: 'MODEL_CONFIG',
+  // Codes DSH reports when a turn failed inside the model provider. These
+  // three were missing from the table, so the most common provider failures
+  // reached the user as the generic "the cause is unknown" notice: an
+  // exhausted balance (ACCOUNT_QUOTA), a provider error the provider itself
+  // did not name (PI_AI_ERROR) and a rejected request (INVALID_REQUEST, for
+  // example a 413 or a model on cooldown). Each one now names its cause and
+  // the way out.
+  ACCOUNT_QUOTA: 'MODEL_QUOTA',
+  PI_AI_ERROR: 'MODEL_SERVICE',
+  INVALID_REQUEST: 'MODEL_REQUEST_REJECTED',
 });
 
 // 提交超时（stage=prompt.submit 且 harness-timeout）单列文案：与「已提交、结果
@@ -32,6 +43,8 @@ const PROMPT_SUBMIT_UNCONFIRMED_MESSAGE =
   '消息提交请求超时，未能确认消息是否已送达 DSH。请稍后到 DSH 查看该会话状态，不要立即重复提交；若持续发生，请将参考号提供给管理员。';
 
 const FAILURE_MESSAGES = Object.freeze({
+  DS_BOT_BOUND:
+    '请先在“绑定 DS Bot”中解除绑定，再切换会话或工作目录。',
   HARNESS_INTERACTION_TIMEOUT:
     '与 DSH 的交互通道在 30 秒内未就绪，本条消息尚未提交执行。请稍后重试。',
   HARNESS_CONNECT:
@@ -66,6 +79,8 @@ const FAILURE_MESSAGES = Object.freeze({
     '暂时无法连接模型服务，本次任务未完成。请稍后重试。',
   MODEL_SERVICE:
     '模型服务暂时异常，本次任务未完成。请稍后重试。',
+  MODEL_REQUEST_REJECTED:
+    '模型请求被服务拒绝（可能是上下文过长或该模型当前不可用）。请发送 /compact 或 /new 后重试，或改用其他模型。',
   MODEL_STREAM:
     '模型回复中断或格式异常，本次任务未完成。请重试。',
   MODEL_EMPTY_REPLY:
@@ -120,11 +135,20 @@ function providerFailureCode(error) {
   if (error?.code !== 'harness-turn-failed') return null;
   const value = error?.providerCode ?? error?.details?.providerCode;
   if (typeof value !== 'string') return null;
-  return PROVIDER_FAILURES[value.trim().toUpperCase()] ?? null;
+  const key = value.trim().toUpperCase();
+  // DSH before 0.2.3 reports DeepSeek's content-safety `refusal` stop reason as
+  // MALFORMED_RESPONSE. Only a message that actually names the refusal becomes a
+  // content rejection; genuine stream/format failures keep MODEL_STREAM.
+  if (key === 'MALFORMED_RESPONSE') {
+    const detail = `${error?.message ?? ''} ${error?.details?.message ?? ''}`;
+    if (/stop reason refusal/i.test(detail)) return 'MODEL_CONTENT_REJECTED';
+  }
+  return PROVIDER_FAILURES[key] ?? null;
 }
 
 function failureCode(error, details) {
   const code = typeof error?.code === 'string' ? error.code : '';
+  if (code === 'ds-bot-bound') return 'DS_BOT_BOUND';
   const providerCode = providerFailureCode(error);
   if (providerCode) return providerCode;
   if (code === 'harness-interaction-timeout') return 'HARNESS_INTERACTION_TIMEOUT';

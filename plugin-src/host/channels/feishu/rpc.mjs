@@ -1,4 +1,6 @@
 import { SET_MESSAGE_MODE_ENDPOINT, validMessageModePayload, normalizeBusyMessageMode } from '../../../../src/channels/shared/message-mode.mjs';
+import { normalizeReplyContent } from '../../../../src/channels/shared/reply-content.mjs';
+import { SET_REPLY_CONTENT_ENDPOINT, validReplyContentPayload } from '../shared/reply-content-rpc.mjs';
 import { diagnosticFields } from '../../../../src/channels/shared/diagnostic-details.mjs';
 import { createConnectionDiagnostics, diagnosticRpcResult } from '../../../../src/channels/shared/connection-error.mjs';
 import { normalizeBotAlias } from '../../../../src/channels/shared/bot-alias.mjs';
@@ -48,6 +50,7 @@ import {
 export const FEISHU_ENDPOINTS = Object.freeze({
   ...FEISHU_CLIENT_ENDPOINTS,
   setBusyMessageMode: SET_MESSAGE_MODE_ENDPOINT,
+  setReplyContent: SET_REPLY_CONTENT_ENDPOINT,
   setAccessPolicy: SET_ACCESS_POLICY_ENDPOINT,
   setAlias: SET_ALIAS_ENDPOINT,
   setConversationDirectory: FEISHU_CLIENT_ENDPOINTS.setConversationDirectory,
@@ -317,11 +320,13 @@ function publicBotEntry(entry) {
     agentPreset: normalizeAgentPresetId(source.agentPreset),
     contextEnhancement: normalizeContextEnhancementConfig(source.contextEnhancement),
     busyMessageMode: normalizeBusyMessageMode(source.busyMessageMode),
+    replyContent: normalizeReplyContent(source.replyContent),
     accessPolicy: normalizeAccessPolicy(source.accessPolicy),
     conversationDirectory: normalizeConversationDirectory(source.conversationDirectory),
     conversationDirectoryOverride: normalizeConversationDirectory(source.conversationDirectoryOverride),
     groupResponseMode: normalizeFeishuGroupResponseMode(source.groupResponseMode),
     mentionTopicReply: source.mentionTopicReply !== false,
+    menuOnNew: source.menuOnNew !== false,
     stepPush: source.stepPush === true,
     stepPushMode: normalizeFeishuStepPushMode(source.stepPushMode),
     stepCardPanels: normalizeFeishuStepCardPanels(source.stepCardPanels),
@@ -483,6 +488,10 @@ function validPayload(endpoint, payload) {
     return validAgentPresetPayload(payload)
       ? null : '请选择 Agent Preset。';
   }
+  if (endpoint === FEISHU_ENDPOINTS.setReplyContent) {
+    return validReplyContentPayload(payload)
+      ? null : '请选择要投递的回复内容。';
+  }
   if (endpoint === FEISHU_ENDPOINTS.setBusyMessageMode) {
     return validMessageModePayload(payload)
       ? null : '请提交有效的消息处理方式。';
@@ -512,6 +521,13 @@ function validPayload(endpoint, payload) {
       && typeof payload.mentionTopicReply === 'boolean'
       ? null
       : '请选择是否以话题方式回复。';
+  }
+  if (endpoint === FEISHU_ENDPOINTS.setMenuOnNew) {
+    return hasOnlyKeys(payload, new Set(['botId', 'menuOnNew']))
+      && safeOpaqueId(payload.botId)
+      && typeof payload.menuOnNew === 'boolean'
+      ? null
+      : '请选择开启新会话后是否打开助手中心。';
   }
   if (endpoint === FEISHU_ENDPOINTS.setStepPush) {
     return hasOnlyKeys(payload, new Set(['botId', 'stepPush']))
@@ -813,6 +829,12 @@ export function createFeishuRpcHandler(controller, { encodeQr = qrCodeDataUrl } 
           await controller.updateModel(payload.botId, payload.model),
           { encodeQr: cachedEncodeQr },
         );
+      } else if (endpoint === FEISHU_ENDPOINTS.setReplyContent) {
+        if (typeof controller.updateReplyContent !== 'function') throw new Error('Reply content update is unavailable');
+        value = await controller.updateReplyContent(
+          payload.botId, payload.replyContent,
+          (status) => toPublicFeishuStatus(status, { encodeQr: cachedEncodeQr }),
+        );
       } else if (endpoint === FEISHU_ENDPOINTS.setBusyMessageMode) {
         if (typeof controller.updateBusyMessageMode !== 'function') throw new Error('Message mode update is unavailable');
         value = await controller.updateBusyMessageMode(
@@ -857,6 +879,14 @@ export function createFeishuRpcHandler(controller, { encodeQr = qrCodeDataUrl } 
         }
         value = await toPublicFeishuStatus(
           await controller.updateMentionTopicReply(payload.botId, payload.mentionTopicReply),
+          { encodeQr: cachedEncodeQr },
+        );
+      } else if (endpoint === FEISHU_ENDPOINTS.setMenuOnNew) {
+        if (typeof controller.updateMenuOnNew !== 'function') {
+          throw new Error('New-session menu update is unavailable');
+        }
+        value = await toPublicFeishuStatus(
+          await controller.updateMenuOnNew(payload.botId, payload.menuOnNew),
           { encodeQr: cachedEncodeQr },
         );
       } else if (endpoint === FEISHU_ENDPOINTS.setStepPush) {

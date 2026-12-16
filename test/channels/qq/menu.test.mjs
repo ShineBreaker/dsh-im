@@ -103,11 +103,11 @@ test('QQ main menu contains the agreed fifteen actions without watches or reason
   assert.ok(menu.keyboard.content.rows.every((r) => r.buttons.length <= 5));
   assert.doesNotMatch(menu.text, /关注|推理等级/);
   assert.match(menu.text, /标准模式/);
-  // 工具通知默认关闭，按钮因此显示「开启」；detail 行同步显示当前状态。
-  const progressButton = buttons.find((button) => /工具通知/.test(button.render_data.label));
-  assert.ok(progressButton, 'main menu carries the tool-notice toggle');
+  // 进度通知默认关闭，按钮因此显示「开启」；detail 行同步显示当前状态。
+  const progressButton = buttons.find((button) => /进度通知/.test(button.render_data.label));
+  assert.ok(progressButton, 'main menu carries the progress toggle');
   assert.match(progressButton.render_data.label, /开启/);
-  assert.match(menu.text, /工具通知：关闭/);
+  assert.match(menu.text, /进度通知：关闭/);
   for (const button of buttons) {
     assert.equal(button.action.type, 2);
     assert.equal(button.action.enter, true);
@@ -116,26 +116,26 @@ test('QQ main menu contains the agreed fifteen actions without watches or reason
   assert.equal(f.calls.length, 0);
 });
 
-test('QQ main menu tool-notice button flips with the persisted switch', async (t) => {
+test('QQ main menu progress button flips with the persisted switch', async (t) => {
   const f = await fixture(t);
   const labels = async () => {
     await f.send('/m');
     return f.latestMenu().keyboard.content.rows.flatMap((r) => r.buttons)
-      .filter((button) => /工具通知/.test(button.render_data.label))
+      .filter((button) => /进度通知/.test(button.render_data.label))
       .map((button) => button.render_data.label);
   };
 
-  assert.deepEqual(await labels(), ['🔔 开启工具通知']);
+  assert.deepEqual(await labels(), ['🔔 开启进度通知']);
 
   // 点按钮等于发 /progress on。
   await f.pick(13);
   assert.equal(f.state.includesToolProgressNotices(), true);
-  assert.deepEqual(await labels(), ['🔕 关闭工具通知']);
-  assert.match(f.latestMenu().text, /工具通知：开启/);
+  assert.deepEqual(await labels(), ['🔕 关闭进度通知']);
+  assert.match(f.latestMenu().text, /进度通知：开启/);
 
   await f.pick(13);
   assert.equal(f.state.includesToolProgressNotices(), false);
-  assert.deepEqual(await labels(), ['🔔 开启工具通知']);
+  assert.deepEqual(await labels(), ['🔔 开启进度通知']);
 
   const restored = await new QqStateStore(join(f.dir, 'state.json')).load();
   assert.equal(restored.includesToolProgressNotices(), false);

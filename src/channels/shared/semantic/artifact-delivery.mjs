@@ -33,11 +33,35 @@ function providerIds(value) {
   return providerMessageIdsFor(value);
 }
 
-async function sendMaterializedArtifact(file, {
+export async function sendMaterializedArtifact(file, {
   sendFile,
   sendImage,
+  sendVideo,
+  sendVoice,
   signal,
 }) {
+  if (file.mediaType?.startsWith('audio/') && typeof sendVoice === 'function') {
+    try {
+      return { presentation: 'voice', result: await sendVoice(file) };
+    } catch (error) {
+      // A timeout or lost acknowledgement can still leave a delivered voice message.
+      if (isAbort(error, signal) || ![
+        'artifact-provider-unavailable', 'artifact-provider-rejected', 'artifact-too-large',
+      ].includes(error?.code)) throw error;
+    }
+  }
+  if (file.mediaType?.startsWith('video/') && typeof sendVideo === 'function') {
+    try {
+      return {
+        presentation: 'video',
+        result: await sendVideo(file),
+      };
+    } catch (error) {
+      if (isAbort(error, signal) || error?.code !== 'artifact-provider-rejected') {
+        throw error;
+      }
+    }
+  }
   if (file.mediaType?.startsWith('image/') && typeof sendImage === 'function') {
     try {
       return {
@@ -59,8 +83,8 @@ async function sendMaterializedArtifact(file, {
 }
 
 /**
- * Deliver registered artifacts with one shared image-first policy while keeping
- * provider protocol details inside the channel-supplied send closures.
+ * Deliver registered artifacts with one shared native-media-first policy while
+ * keeping provider protocol details inside the channel-supplied send closures.
  */
 export async function deliverOutboundArtifacts({
   artifacts = [],
@@ -72,6 +96,8 @@ export async function deliverOutboundArtifacts({
   signal,
   sendFile,
   sendImage,
+  sendVideo,
+  sendVoice,
   sendFailureNotice,
   onFailure,
   logger,
@@ -94,6 +120,8 @@ export async function deliverOutboundArtifacts({
         const sent = await sendMaterializedArtifact(file, {
           sendFile,
           sendImage,
+          sendVideo,
+          sendVoice,
           signal,
         });
         signal?.throwIfAborted();

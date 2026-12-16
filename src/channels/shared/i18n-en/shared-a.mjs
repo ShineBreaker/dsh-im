@@ -1,5 +1,8 @@
 // English translations (shared-a area). Keys are exact Chinese literals passed to t().
 export default {
+  '回复中含有工具调用原文，已隐藏。请在 DSH 中查看本轮记录。':
+    'This reply contained raw tool calls and was hidden. You can review the turn in DSH.',
+
   '请发送你的问题。': 'Please send your question.',
   '会话目录未生效：无法创建目录（权限或磁盘空间不足）；本次仍在原工作区运行。':
     'Conversation directory isolation did not take effect: the directory could not be created. This session will use the original workspace.',
@@ -75,6 +78,8 @@ export default {
     'The model service is temporarily unreachable and the task did not finish. Please try again later.',
   '模型服务暂时异常，本次任务未完成。请稍后重试。':
     'The model service is temporarily unavailable and the task did not finish. Please try again later.',
+  '模型请求被服务拒绝（可能是上下文过长或该模型当前不可用）。请发送 /compact 或 /new 后重试，或改用其他模型。':
+    'The model service rejected the request (the context may be too long, or that model may be unavailable right now). Send /compact or /new and try again, or switch to another model.',
   '模型回复中断或格式异常，本次任务未完成。请重试。':
     'The model reply was interrupted or malformed, so the task did not finish. Please try again.',
   '模型没有返回可显示的内容。请重试；若持续发生，请切换模型。':
@@ -279,4 +284,6 @@ export default {
   '多选问题请直接回复文字。':
     'Please answer a multi-select question by replying with text.',
   '已选择：{label}': 'Selected: {label}',
+  '还有 {count} 条没发出：微信每条用户消息最多回复 10 条，回复「继续」接着发。':
+    '{count} more message(s) could not be sent: Weixin allows about 10 replies per inbound message. Reply “继续” to send them.',
 };

@@ -1,4 +1,5 @@
 import { SET_MESSAGE_MODE_ENDPOINT, validMessageModePayload } from '../../../../src/channels/shared/message-mode.mjs';
+import { SET_REPLY_CONTENT_ENDPOINT, validReplyContentPayload } from '../shared/reply-content-rpc.mjs';
 import { SET_ALIAS_ENDPOINT, validAliasPayload } from '../shared/bot-alias-rpc.mjs';
 import { registerManagementRpc } from '../../../management-rpc.mjs';
 import QRCode from '../../../../src/channels/shared/qrcode.mjs';
@@ -35,8 +36,14 @@ export const WEIXIN_ENDPOINTS = Object.freeze({
   setAgentPreset: SET_AGENT_PRESET_ENDPOINT,
   setContextEnhancement: SET_CONTEXT_ENHANCEMENT_ENDPOINT,
   setBusyMessageMode: SET_MESSAGE_MODE_ENDPOINT,
+  setReplyContent: SET_REPLY_CONTENT_ENDPOINT,
   setAccessPolicy: SET_ACCESS_POLICY_ENDPOINT,
   setAlias: SET_ALIAS_ENDPOINT,
+  // Read and rewrite the conversation → Session mapping that /session writes.
+  // A Host-driven handoff creates a new Session; without these the channel
+  // stays bound to the retired one until the owner types /session by hand.
+  getSessionBinding: 'bot.session-binding.get',
+  setSessionBinding: 'bot.session-binding.set',
 });
 export const WEIXIN_RPC_ENDPOINTS = Object.freeze(Object.values(WEIXIN_ENDPOINTS));
 
@@ -50,6 +57,13 @@ function exactKeys(value, allowed) {
 
 function validId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+
+// The Weixin bridge uses p2p:<provider user id>. Keep the provider's id opaque.
+function validConversationKey(value) {
+  return typeof value === 'string'
+    && value.length <= 1_024
+    && /^p2p:[^\p{White_Space}\p{Cc}\p{Cf}]+$/u.test(value);
 }
 
 function payloadFailure(endpoint, payload) {
@@ -98,6 +112,10 @@ function payloadFailure(endpoint, payload) {
     return validAgentPresetPayload(payload)
       ? null : '请选择 Agent Preset。';
   }
+  if (endpoint === WEIXIN_ENDPOINTS.setReplyContent) {
+    return validReplyContentPayload(payload)
+      ? null : '请选择要投递的回复内容。';
+  }
   if (endpoint === WEIXIN_ENDPOINTS.setBusyMessageMode) {
     return validMessageModePayload(payload)
       ? null : '请提交有效的消息处理方式。';
@@ -113,6 +131,21 @@ function payloadFailure(endpoint, payload) {
   if (endpoint === WEIXIN_ENDPOINTS.setAlias) {
     return validAliasPayload(payload)
       ? null : '请输入有效的别名（最多 80 个字符）。';
+  }
+  if (endpoint === WEIXIN_ENDPOINTS.getSessionBinding) {
+    return exactKeys(payload, ['botId', 'conversationKey'])
+      && validId(payload.botId)
+      && (payload.conversationKey === undefined || validConversationKey(payload.conversationKey))
+      ? null
+      : 'bot.session-binding.get requires a botId and optional conversationKey.';
+  }
+  if (endpoint === WEIXIN_ENDPOINTS.setSessionBinding) {
+    return exactKeys(payload, ['botId', 'conversationKey', 'sessionId'])
+      && validId(payload.botId)
+      && validConversationKey(payload.conversationKey)
+      && validId(payload.sessionId)
+      ? null
+      : 'bot.session-binding.set requires a botId, a conversationKey, and a sessionId.';
   }
   return 'Unknown Weixin endpoint.';
 }
@@ -242,6 +275,9 @@ export function createWeixinRpcHandler(controller, { encodeQr = qrDataUrl, logge
           await controller.updateModel(payload.botId, payload.model),
           cachedEncode,
         );
+      } else if (endpoint === WEIXIN_ENDPOINTS.setReplyContent) {
+        if (typeof controller.updateReplyContent !== 'function') throw new Error('Reply content update is unavailable');
+        value = await controller.updateReplyContent(payload.botId, payload.replyContent);
       } else if (endpoint === WEIXIN_ENDPOINTS.setBusyMessageMode) {
         if (typeof controller.updateBusyMessageMode !== 'function') throw new Error('Message mode update is unavailable');
         value = await controller.updateBusyMessageMode(
@@ -268,6 +304,24 @@ export function createWeixinRpcHandler(controller, { encodeQr = qrDataUrl, logge
           await controller.updateAgentPreset(payload.botId, payload.agentPreset),
           cachedEncode,
         );
+      } else if (endpoint === WEIXIN_ENDPOINTS.getSessionBinding) {
+        if (typeof controller.getSessionBinding !== 'function') throw new Error('Session binding read is unavailable');
+        const current = await controller.getSessionBinding(payload.botId, { signal });
+        const sessions = current?.sessions ?? {};
+        value = payload.conversationKey === undefined
+          ? { botId: payload.botId, sessions }
+          : {
+            botId: payload.botId,
+            conversationKey: payload.conversationKey,
+            sessionId: Object.hasOwn(sessions, payload.conversationKey) ? sessions[payload.conversationKey] : null,
+          };
+      } else if (endpoint === WEIXIN_ENDPOINTS.setSessionBinding) {
+        if (typeof controller.setSessionBinding !== 'function') throw new Error('Session binding write is unavailable');
+        value = await controller.setSessionBinding(payload.botId, {
+          conversationKey: payload.conversationKey,
+          sessionId: payload.sessionId,
+          signal,
+        });
       } else {
         value = await publicStatus(await controller.deleteBot(payload.botId), cachedEncode);
       }
@@ -280,6 +334,8 @@ export function createWeixinRpcHandler(controller, { encodeQr = qrDataUrl, logge
         'provision.poll': ['qr.poll'], 'provision.verify': ['qr.verify'], 'provision.cancel': ['qr.cancel'],
         'bot.reconnect': ['connection.start', 'connection-start-failed'],
         'bot.delete': ['account.remove'], 'bot.workspace.set': ['workspace.write', 'workspace-save-failed'],
+        'bot.session-binding.get': ['session.binding.read', 'session-binding-read-failed'],
+        'bot.session-binding.set': ['session.binding.write', 'session-binding-save-failed'],
       }[endpoint] ?? ['workspace.write', 'workspace-save-failed'];
       return { ok: false, error: diagnostics.report(error, {
         operation: endpoint, stage: context[0], code: context[1], botId: payload.botId,

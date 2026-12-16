@@ -5,9 +5,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   areJidsSameUser,
   downloadMediaMessage,
+  isRealMessage,
   jidDecode,
   jidNormalizedUser,
   normalizeMessageContent,
+  proto,
 } from '@whiskeysockets/baileys';
 
 import { createEditableMessageStream, splitMessageText } from '../shared/editable-message-stream.mjs';
@@ -320,6 +322,9 @@ export function normalizeWhatsappMessage(message, accountJid, {
   const messageId = typeof message?.key?.id === 'string' ? message.key.id : '';
   if (!remoteJid || !messageId || remoteJid === 'status@broadcast'
     || remoteJid.endsWith('@newsletter')) return null;
+  // Sync notifications, reactions, protocol updates and empty stubs are not new
+  // user inputs. In self-chat they also have fromMe=true, just like human text.
+  if (!isRealMessage(message)) return null;
   const group = remoteJid.endsWith('@g.us');
   const fromMe = message.key.fromMe === true;
   const matchesAccount = whatsappAccountMatcher(accountJid, accountAliases);
@@ -331,6 +336,11 @@ export function normalizeWhatsappMessage(message, accountJid, {
   if (typeof senderJid !== 'string' || !senderJid) return null;
   const viewOnce = hasViewOnceWrapper(message.message);
   const content = normalizeMessageContent(message.message);
+  // A dual upload sends the same photo and caption under two message IDs.
+  // Let the HD child alone trigger a turn, even if the preview arrives later.
+  if (content?.imageMessage?.contextInfo?.pairedMediaType === proto.ContextInfo.PairedMediaType.SD_IMAGE_PARENT) {
+    return null;
+  }
   const context = messageContext(content);
   const mentioned = Array.isArray(context?.mentionedJid)
     && context.mentionedJid.some(matchesAccount);
@@ -464,6 +474,10 @@ function whatsappArtifactError(error) {
   return wrapped;
 }
 
+function isLidSelfChat(target) {
+  return target?.selfChat === true && jidDecode(target.jid)?.server === 'lid';
+}
+
 export class WhatsappBotClient {
   #socket;
   #outboundIds;
@@ -546,6 +560,9 @@ export class WhatsappBotClient {
   }
 
   async openStream(target) {
+    // A linked phone can miss edits in its own LID chat even when Baileys
+    // resolves the send. Let the bridge send the answer as fresh messages.
+    if (isLidSelfChat(target)) return null;
     let messageKey;
     const stream = createEditableMessageStream({
       limit: WHATSAPP_TEXT_LIMIT,
@@ -677,6 +694,8 @@ export class WhatsappBotClient {
   }
 
   async sendTyping(target) {
+    // A stopped turn without a stream has no finish/cancel to clear the timer.
+    if (isLidSelfChat(target)) return;
     if (!target.selfChat && target.quoted?.key) {
       await this.#socket.readMessages([target.quoted.key]).catch(() => undefined);
     }

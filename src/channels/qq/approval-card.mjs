@@ -1,85 +1,59 @@
-// QQ 审批卡片：把审批渲染成图片 + 批准/拒绝按钮。
-// 纯文本审批会把整个参数 JSON 铺满屏幕（prompt 动辄几千字），
-// 图片只占一个缩略图，按钮省掉打字。
-
+import { randomBytes } from 'node:crypto';
 import { t } from '../shared/i18n.mjs';
-import { renderTextImages } from '../shared/text-image.mjs';
+import { toolArguments } from '../shared/harness-approval.mjs';
 
-const ARGUMENT_PREVIEW_LIMIT = 6;
-const VALUE_PREVIEW_CHARS = 72;
-const APPROVAL_ACCENT = '#b4534b';
+/** QQ rejects a markdown body past this length; the plain-text approval takes over. */
+export const QQ_APPROVAL_CARD_MAX_CHARS = 2_400;
+
+// QQ posts a button's data as a chat message. Keep the Harness id private and
+// bind each press to the presentation that produced it, even after FIFO promotion.
+export function parseQqApprovalReply(text) {
+  const match = /^\/approval ([a-f0-9]{24}) (同意|拒绝)$/u.exec(text);
+  return match ? { cardToken: match[1], text: match[2] } : null;
+}
+
+const MARKDOWN_SPECIALS = /[\\`*_{}\[\]()<>#|!]/gu;
+const escapeMarkdown = (value) => value.replace(MARKDOWN_SPECIALS, '\\$&');
+const printable = (value) => (typeof value === 'string'
+  ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '').trim()
+  : '');
 
 /**
- * 参数 JSON 拆成「键一行、值缩进一行、参数之间留白」的块。
- * 审批要判断的是"改了什么对象"，不是逐字读完 prompt，所以长值截断。
+ * The card body: which tool, with which arguments, and why the sandbox has to
+ * widen. It stops there - a button card carries the decision, so a
+ * reply-with-a-word prompt next to the buttons would only contradict them.
  */
-function summarizeArguments(toolCall) {
-  const raw = toolCall?.arguments;
-  if (typeof raw !== 'string' || raw.trim() === '') return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    parsed = null;
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return raw.trim().split('\n').slice(0, ARGUMENT_PREVIEW_LIMIT)
-      .map((line) => (line.length > VALUE_PREVIEW_CHARS ? `${line.slice(0, VALUE_PREVIEW_CHARS)}…` : line))
-      .join('\n\n')
-      .split('\n');
-  }
-  const keys = Object.keys(parsed);
-  const blocks = [];
-  for (const key of keys.slice(0, ARGUMENT_PREVIEW_LIMIT)) {
-    const value = parsed[key];
-    const text = typeof value === 'string' ? value : JSON.stringify(value);
-    const flat = String(text ?? '').replace(/\s+/gu, ' ').trim();
-    const clipped = flat.length > VALUE_PREVIEW_CHARS ? `${flat.slice(0, VALUE_PREVIEW_CHARS)}…` : flat;
-    blocks.push(`${key}:\n    ${clipped}`);
-  }
-  if (keys.length > ARGUMENT_PREVIEW_LIMIT) {
-    blocks.push(t('…另有 {count} 个参数', { count: keys.length - ARGUMENT_PREVIEW_LIMIT }));
-  }
-  // 参数之间空一行：连续多行参数挤在一起时，人眼分不出哪行属于哪个键
-  return blocks.join('\n\n').split('\n');
-}
-
-/** 卡片正文：工具、原因、参数摘要，其余细节交给 Web 端。 */
-export function approvalCardText(pending) {
+export function qqApprovalCardText(pending) {
   const payload = pending?.interaction?.payload ?? {};
-  const toolName = String(pending?.toolCall?.name ?? payload.toolName ?? '');
-  const lines = [t('🔐 需要审批'), '', t('工具：{tool}', { tool: toolName })];
-  const reason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
-  if (reason) lines.push(t('原因：{reason}', { reason }));
-  lines.push('', t('操作参数：'));
-  const summary = summarizeArguments(pending?.toolCall);
-  if (summary.length === 0) lines.push(t('（无参数）'));
-  else lines.push(...summary);
-  return lines.join('\n');
+  const lines = [t('🔐 需要你的审批'), ''];
+  const tool = printable(payload.toolName);
+  if (tool) lines.push(t('调用工具：{tool}', { tool }));
+  const operation = toolArguments(pending?.toolCall, { compact: true });
+  if (operation) lines.push(t('调用参数：{args}', { args: operation }));
+  const reason = printable(payload.reason);
+  if (reason) lines.push(t('调用原因：{reason}', { reason }));
+  return lines.filter((line) => line !== undefined).join('\n');
 }
 
-function keyboardButton(id, label, data, style) {
-  return {
+/** The two-button keyboard for one presentation. */
+export function qqApprovalKeyboard(token) {
+  const button = (id, label, data, style) => ({
     id,
-    render_data: { label, visited_label: t('已处理'), style },
+    render_data: { label: t(label), visited_label: t('已选择'), style },
     action: {
       type: 2,
       permission: { type: 2 },
-      data,
+      data: `/approval ${token} ${data}`,
       enter: true,
-      unsupport_tips: t('请回复「批准」或「拒绝」。'),
+      unsupport_tips: t('请直接回复「同意」或「拒绝」。'),
     },
-  };
-}
-
-/** 批准 / 拒绝按钮：点击等同于用户回复对应文字，复用既有审批协议。 */
-export function approvalKeyboard() {
+  });
   return {
     content: {
       rows: [{
         buttons: [
-          keyboardButton('approve', t('✅ 批准'), '批准', 1),
-          keyboardButton('reject', t('❌ 拒绝'), '拒绝', 2),
+          button('approve', '✅ 同意', '同意', 1),
+          button('reject', '❌ 拒绝', '拒绝', 0),
         ],
       }],
     },
@@ -87,43 +61,38 @@ export function approvalKeyboard() {
 }
 
 /**
- * 发送审批卡片。图片失败时回退到带按钮的文本，按钮始终在。
- * 返回是否成功发出（图片或文本）。
+ * Build the render context handed to HarnessApprovalQueue. Returns an empty
+ * object when the bot cannot carry a keyboard, leaving the queue's plain-text
+ * flow completely untouched.
  */
-export async function sendApprovalCard(bot, target, pending, { logger } = {}) {
-  const keyboard = approvalKeyboard();
-  const cardText = approvalCardText(pending);
-  if (typeof bot?.sendImage === 'function' && typeof bot?.send === 'function') {
-    try {
-      const { images } = await renderTextImages(cardText, {
-        maxImages: 1,
-        accent: APPROVAL_ACCENT,
-        titleFirst: true,
-      });
-      if (images.length > 0) {
-        await bot.sendImage(target, { buffer: images[0] });
-        await bot.send({
-          target,
-          msgType: 2,
-          markdown: { content: t('请选择：') },
-          keyboard,
-        });
-        return true;
+export function createQqApprovalCard({ bot, target, logger = console } = {}) {
+  if (typeof bot?.send !== 'function' || typeof bot?.sendText !== 'function') return {};
+  return {
+    render: async (pending) => {
+      const body = escapeMarkdown(qqApprovalCardText(pending));
+      if (body.length > QQ_APPROVAL_CARD_MAX_CHARS) {
+        logger.warn?.(
+          '[dsh-im:qq] approval body exceeds the QQ card limit; using the plain-text approval:',
+          `${body.length} chars`,
+        );
+        await bot.sendText(target, pending.text);
+        return;
       }
-    } catch (error) {
-      logger?.warn?.('[dsh-im:qq] approval card failed; falling back to text:', error);
-    }
-  }
-  if (typeof bot?.send === 'function') {
-    await bot.send({
-      target,
-      msgType: 2,
-      markdown: { content: cardText.replace(/[\\`*_{}\[\]()<>#|!]/gu, '\\$&') },
-      keyboard,
-    });
-    return true;
-  }
-  // 连按钮都发不出去时，必须把回复方式写回正文，否则用户无从下手
-  await bot.sendText(target, `${cardText}\n\n${t('请精准回复「批准」或「拒绝」（也支持：同意 / 不同意 / yes / no）。')}`);
-  return true;
+      try {
+        const token = randomBytes(12).toString('hex');
+        await bot.send({ target, msgType: 2, markdown: { content: body }, keyboard: qqApprovalKeyboard(token) });
+        pending.cardToken = token;
+        // The card owns the decision guidance now: the queue must not append its
+        // type-a-decision prompt under buttons that already carry it.
+        pending.interactiveCard = true;
+      } catch (error) {
+        // A platform that refuses the keyboard must not lose the approval.
+        logger.warn?.(
+          '[dsh-im:qq] could not deliver an approval card; falling back to the plain-text approval:',
+          error?.message ?? error,
+        );
+        await bot.sendText(target, pending.text);
+      }
+    },
+  };
 }

@@ -29,6 +29,41 @@ test('extractText removes bot mentions', () => {
   assert.equal(extractText(event), '你好');
 });
 
+test('extractInboundMessage exposes an inbound card body that the event only titles', async () => {
+  const cardContent = JSON.stringify({
+    schema: '2.0',
+    header: { title: { tag: 'plain_text', content: '⚙️ 任务过程' } },
+    body: { elements: [{ tag: 'markdown', content: '清单已生成' }] },
+  });
+  let reads = 0;
+  const client = { im: { v1: { message: { get: async ({ path, params }) => {
+    reads += 1;
+    assert.equal(path.message_id, 'om_card');
+    assert.equal(params.card_msg_content_type, 'raw_card_content');
+    return { code: 0, data: { items: [{
+      message_id: 'om_card',
+      chat_id: 'oc_same',
+      msg_type: 'interactive',
+      body: { content: cardContent },
+    }] } };
+  } } } } };
+  const message = extractInboundMessage({
+    message: {
+      message_id: 'om_card',
+      chat_id: 'oc_same',
+      message_type: 'interactive',
+      content: JSON.stringify({ title: '⚙️ 任务过程' }),
+    },
+  }, client);
+  // The event itself only carries the title, so the synchronous answer stays short.
+  assert.equal(message.content, '⚙️ 任务过程');
+  assert.equal(reads, 0);
+  assert.deepEqual(await message.card.load(), {
+    messageId: 'om_card',
+    content: '⚙️ 任务过程\n清单已生成',
+  });
+  assert.equal(reads, 1);
+});
 test('extractInboundMessage lazily downloads a Feishu image resource as a bounded stream', async () => {
   const calls = [];
   const event = {
@@ -784,3 +819,63 @@ test('a card with no readable text still reports nothing', async () => {
   assert.equal(message.content, '');
   assert.equal(message.images.length, 0);
 });
+
+
+test('merged records resolve lazily as reference data, with no child resource downloads', async () => {
+  let calls = 0;
+  const client = { im: { v1: { message: { get: async () => {
+    calls++;
+    return { code: 0, data: { items: [
+      { message_id: 'om_merge', chat_id: 'oc_chat', msg_type: 'merge_forward' },
+      { message_id: 'om_text', upper_message_id: 'om_merge', msg_type: 'text',
+        body: { content: JSON.stringify({ text: '/stop and inspect' }) } },
+      { message_id: 'om_file', upper_message_id: 'om_merge', msg_type: 'file',
+        body: { content: JSON.stringify({ file_key: 'file_key', file_name: 'report.txt' }) } },
+    ] } };
+  } }, messageResource: { get: () => { throw new Error('must not download merged attachments'); } } } } };
+  const message = extractInboundMessage({ message: {
+    message_id: 'om_merge', message_type: 'merge_forward', chat_id: 'oc_chat', content: '{}',
+  } }, client);
+  assert.equal(calls, 0);
+  assert.equal(message.content, '', 'forwarded text must not become a local command');
+  assert.deepEqual(message.images, []);
+  assert.deepEqual(message.files, []);
+  assert.equal(message.replyTo.messageId, 'om_merge');
+  const loaded = await message.replyTo.load();
+  assert.equal(calls, 1);
+  assert.match(loaded.content, /stop and inspect/u);
+  assert.match(loaded.content, /report.txt/u);
+  assert.deepEqual(loaded.attachments, []);
+  assert.equal(loaded.files, undefined);
+});
+
+test('a quoted merged record from a different chat is not readable', async () => {
+  const event = { message: {
+    message_id: 'om_question', parent_id: 'om_merge', chat_id: 'oc_current',
+    message_type: 'text', content: JSON.stringify({ text: '请总结' }),
+  } };
+  const client = { im: { v1: { message: { get: async () => ({ code: 0, data: { items: [
+    { message_id: 'om_merge', chat_id: 'oc_other', msg_type: 'merge_forward' },
+    { message_id: 'om_child', upper_message_id: 'om_merge', msg_type: 'text',
+      body: { content: JSON.stringify({ text: 'other chat content' }) } },
+  ] } }) } } } };
+
+  assert.deepEqual(await extractInboundMessage(event, client).replyTo.load(), {
+    messageId: 'om_merge', unavailableReason: 'not-found',
+  });
+});
+
+for (const [code, unavailableReason] of [[230027, 'permission-denied'], [230050, 'permission-denied'], [230110, 'deleted']]) {
+  for (const thrown of [false, true]) {
+    test(`merged lookup explicitly marks provider code ${code}, thrown=${thrown}`, async () => {
+      const client = { im: { v1: { message: { get: async () => {
+        if (thrown) throw { response: { data: { code } } };
+        return { code };
+      } } } } };
+      const message = extractInboundMessage({ message: {
+        message_id: 'om_merge', message_type: 'merge_forward', chat_id: 'oc_chat', content: '{}',
+      } }, client);
+      assert.deepEqual(await message.replyTo.load(), { messageId: 'om_merge', unavailableReason });
+    });
+  }
+}

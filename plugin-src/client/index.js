@@ -103,6 +103,13 @@ function callWorkspaceDirectoryApi(ctx, method, ...args) {
   return service[method](...args);
 }
 
+// A narrowed build (DSH_IM_CHANNELS / --channels) defines the channels it left
+// out, so the settings page never offers a tab whose Host channel is absent.
+// Undefined in dev, tests and the bundled-everything build.
+const disabledChannels = new Set(
+  typeof __DSH_IM_DISABLED_CHANNELS__ === 'undefined' ? [] : __DSH_IM_DISABLED_CHANNELS__,
+);
+
 const CHANNELS = Object.freeze([
   { id: 'weixin', label: '微信' },
   { id: 'feishu', label: '飞书' },
@@ -118,7 +125,7 @@ const CHANNELS = Object.freeze([
   { id: 'email', label: '邮箱', note: '（实验功能）' },
   { id: 'matrix', label: 'Matrix', note: '（实验功能）' },
   { id: 'office', label: 'AI Office', note: '（实验功能）' },
-]);
+].filter((channel) => !disabledChannels.has(channel.id)));
 
 function WeixinLogo() {
   return h('span', { className: 'dim-logo dim-logoWeixin', 'aria-hidden': 'true' },
@@ -254,6 +261,12 @@ export function IMSettingsTab({
   const [loopbackRecovery, setLoopbackRecovery] = React.useState(null);
   const [runningVersion, setRunningVersion] = React.useState(IM_PLUGIN_VERSION);
   const [deliverySettings, setDeliverySettings] = React.useState(null);
+  const [initialGlobalTab, setInitialGlobalTab] = React.useState('general');
+  const openGlobalSettings = (tab) => {
+    setInitialGlobalTab(tab);
+    setSelected(GLOBAL_SETTINGS_TAB_ID);
+    setDeliverySettings(null);
+  };
   // The Host owns email availability and reports it over RPC. The
   // mailbox entry point is omitted entirely while it is closed, and the visible
   // channel list is what every later lookup (active tab, rail) reads from.
@@ -393,10 +406,7 @@ export function IMSettingsTab({
           'aria-describedby': generalSettingsTooltipId,
           'aria-controls': `dim-panel-${GLOBAL_SETTINGS_TAB_ID}`,
           'aria-current': globalSettingsSelected ? 'page' : undefined,
-          onClick: () => {
-            setSelected(GLOBAL_SETTINGS_TAB_ID);
-            setDeliverySettings(null);
-          },
+          onClick: () => openGlobalSettings('general'),
         }, h(GlobalSettingsLogoGlyph, { size: 17 })),
         h('span', {
           id: generalSettingsTooltipId,
@@ -440,6 +450,7 @@ export function IMSettingsTab({
       h(BotSettingsContext.Provider, { value: botSettingsContext },
         globalSettingsSelected
           ? h(GlobalSettingsPanel, {
+              initialTab: initialGlobalTab,
               rpcCall: rpcCalls.globalSettingsRpcCall,
               deliverySyncRpcCall: rpcCalls.deliverySyncRpcCall,
               languageRpcCall: rpcCalls.languageRpcCall,
@@ -449,6 +460,8 @@ export function IMSettingsTab({
               channel: active.id,
               account: deliverySettings,
               rpcCall: rpcCalls.deliveryRpcCall,
+              deliverySyncRpcCall: rpcCalls.deliverySyncRpcCall,
+              onOpenDeliverySettings: () => openGlobalSettings('delivery'),
               accessRpcCall: rpcCalls[`${active.id}RpcCall`],
               onBack: () => setDeliverySettings(null),
             })
@@ -509,7 +522,13 @@ export function apply(ctx) {
     'im-settings: mirror the DSH interface language',
   );
 
-  ctx.effect(() => installSessionChannelLogos(), 'im-settings: Session channel logos');
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['sessions'], (sessionCtx) =>
+      installSessionChannelLogos(globalThis.document, sessionCtx.sessions.list));
+  } else {
+    ctx.effect(() => installSessionChannelLogos(globalThis.document, ctx.sessions?.list),
+      'im-settings: Session channel logos');
+  }
   let dsBotAvatars;
   ctx.effect(() => {
     dsBotAvatars = installDsBotSessionAvatars(ctx, {

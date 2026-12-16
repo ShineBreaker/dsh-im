@@ -1,4 +1,5 @@
 import { SET_MESSAGE_MODE_ENDPOINT, validMessageModePayload } from '../../../../src/channels/shared/message-mode.mjs';
+import { SET_REPLY_CONTENT_ENDPOINT, validReplyContentPayload } from '../shared/reply-content-rpc.mjs';
 import { createConnectionDiagnostics, diagnosticRpcResult } from '../../../../src/channels/shared/connection-error.mjs';
 import { SET_ALIAS_ENDPOINT, validAliasPayload } from '../shared/bot-alias-rpc.mjs';
 import { registerManagementRpc } from '../../../management-rpc.mjs';
@@ -13,6 +14,7 @@ import { SET_ACCESS_POLICY_ENDPOINT, validAccessPolicyPayload } from '../shared/
 import { resolveRpcAuthority } from '../../rpc-authority.mjs';
 import { publicWorkspaceError, SET_WORKSPACE_ENDPOINT, validWorkspacePayload } from '../shared/workspace-rpc.mjs';
 import { publicQqStateError } from '../../../../src/channels/qq/state-error.mjs';
+import { SET_QQ_VOICE_ENDPOINT, validQqVoiceSettings } from '../../../../src/channels/qq/voice-settings.mjs';
 import { SET_AGENT_PRESET_ENDPOINT, validAgentPresetPayload } from '../shared/agent-preset-rpc.mjs';
 import { SET_MODEL_ENDPOINT, validModelPayload } from '../shared/model-setting-rpc.mjs';
 
@@ -30,6 +32,8 @@ export const QQ_ENDPOINTS = Object.freeze({
   setAgentPreset: SET_AGENT_PRESET_ENDPOINT,
   setContextEnhancement: SET_CONTEXT_ENHANCEMENT_ENDPOINT,
   setBusyMessageMode: SET_MESSAGE_MODE_ENDPOINT,
+  setReplyContent: SET_REPLY_CONTENT_ENDPOINT,
+  setVoice: SET_QQ_VOICE_ENDPOINT,
   setAccessPolicy: SET_ACCESS_POLICY_ENDPOINT,
   setAlias: SET_ALIAS_ENDPOINT,
 });
@@ -93,6 +97,14 @@ function payloadFailure(endpoint, payload) {
     return validAgentPresetPayload(payload)
       ? null : '请选择 Agent Preset。';
   }
+  if (endpoint === QQ_ENDPOINTS.setVoice) {
+    return exactKeys(payload, ['botId', 'voice']) && validId(payload.botId) && validQqVoiceSettings(payload.voice)
+      ? null : '请提交有效的 QQ 语音设置。';
+  }
+  if (endpoint === QQ_ENDPOINTS.setReplyContent) {
+    return validReplyContentPayload(payload)
+      ? null : '请选择要投递的回复内容。';
+  }
   if (endpoint === QQ_ENDPOINTS.setBusyMessageMode) {
     return validMessageModePayload(payload)
       ? null : '请提交有效的消息处理方式。';
@@ -128,15 +140,24 @@ async function qrDataUrl(value) {
   });
 }
 
-async function withEncodedQr(value, encodeQr) {
+async function withEncodedQr(value, encodeQr, exposeTarget = false) {
   if (!value || typeof value.verificationUrl !== 'string') return sanitizePublic(value);
-  return sanitizePublic({ ...value, qrCodeDataUrl: await encodeQr(value.verificationUrl) });
+  const safe = sanitizePublic({ ...value, qrCodeDataUrl: await encodeQr(value.verificationUrl) });
+  const target = value.verificationUrl;
+  if (exposeTarget && ['pending', 'refreshing'].includes(value.status) && target.length <= 4096 && !/[\s\x00-\x1f\x7f]/u.test(target)) {
+    try {
+      const url = new URL(target);
+      if (url.protocol === 'https:' && url.hostname && !url.username && !url.password)
+        safe.verificationUrl = target;
+    } catch {}
+  }
+  return safe;
 }
 
-async function publicStatus(status, encodeQr) {
-  const value = structuredClone(status);
-  if (value?.provisioning) value.provisioning = await withEncodedQr(value.provisioning, encodeQr);
-  return sanitizePublic(value);
+async function publicStatus(status, encodeQr, exposeTarget = false) {
+  const value = sanitizePublic(status);
+  if (status?.provisioning) value.provisioning = await withEncodedQr(status.provisioning, encodeQr, exposeTarget);
+  return value;
 }
 
 export function createQqRpcHandler(controller, { encodeQr = qrDataUrl } = {}) {
@@ -164,12 +185,12 @@ export function createQqRpcHandler(controller, { encodeQr = qrDataUrl } = {}) {
     if (invalid) return { ok: false, error: { code: 'bad-request', message: invalid } };
     try {
       let value;
-      if (endpoint === QQ_ENDPOINTS.status) value = await publicStatus(await controller.status(), cachedEncode);
-      else if (endpoint === QQ_ENDPOINTS.beginProvisioning) value = await withEncodedQr(await controller.startProvisioning(), cachedEncode);
+      if (endpoint === QQ_ENDPOINTS.status) value = await publicStatus(await controller.status(), cachedEncode, true);
+      else if (endpoint === QQ_ENDPOINTS.beginProvisioning) value = await withEncodedQr(await controller.startProvisioning(), cachedEncode, true);
       else if (endpoint === QQ_ENDPOINTS.pollProvisioning) {
         const current = await controller.registrationStatus(payload.attemptId);
         if (!current) return { ok: false, error: { code: 'bad-request', message: 'The provisioning attempt no longer exists.' } };
-        value = await withEncodedQr(current, cachedEncode);
+        value = await withEncodedQr(current, cachedEncode, true);
       } else if (endpoint === QQ_ENDPOINTS.cancelProvisioning) {
         value = sanitizePublic(await controller.cancelProvisioning(payload.attemptId));
       } else if (endpoint === QQ_ENDPOINTS.bindCredentials) {
@@ -214,6 +235,11 @@ export function createQqRpcHandler(controller, { encodeQr = qrDataUrl } = {}) {
           await controller.updateModel(payload.botId, payload.model),
           cachedEncode,
         );
+      } else if (endpoint === QQ_ENDPOINTS.setVoice) {
+        value = await publicStatus(await controller.updateVoice(payload.botId, payload.voice), cachedEncode);
+      } else if (endpoint === QQ_ENDPOINTS.setReplyContent) {
+        if (typeof controller.updateReplyContent !== 'function') throw new Error('Reply content update is unavailable');
+        value = await controller.updateReplyContent(payload.botId, payload.replyContent);
       } else if (endpoint === QQ_ENDPOINTS.setBusyMessageMode) {
         if (typeof controller.updateBusyMessageMode !== 'function') throw new Error('Message mode update is unavailable');
         value = await controller.updateBusyMessageMode(

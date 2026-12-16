@@ -34,19 +34,6 @@ test('QQ loads normal conversation and deferred state without rewriting it', asy
   assert.equal(f.warnings.length, 0);
 });
 
-test('QQ persists the tool progress notice switch across reloads', async (t) => {
-  const f = await fixture(t);
-  await f.store.load();
-  assert.equal(f.store.includesToolProgressNotices(), false);
-  await f.store.setToolProgressNotices(true);
-  assert.equal(f.store.includesToolProgressNotices(), true);
-
-  const reloaded = await new QqStateStore(f.path).load();
-  assert.equal(reloaded.includesToolProgressNotices(), true);
-  await reloaded.setToolProgressNotices(false);
-  assert.equal((await new QqStateStore(f.path).load()).includesToolProgressNotices(), false);
-});
-
 test('QQ persists the last conversation author', async (t) => {
   const f = await fixture(t);
   await f.store.load();
@@ -59,6 +46,19 @@ test('QQ persists the last conversation author', async (t) => {
   });
   const reloaded = await new QqStateStore(f.path).load();
   assert.equal(reloaded.authorFor('group:chat:thread-1').senderId, 'user-1');
+});
+
+test('QQ persists the tool progress notice switch across reloads', async (t) => {
+  const f = await fixture(t);
+  await f.store.load();
+  assert.equal(f.store.includesToolProgressNotices(), false);
+  await f.store.setToolProgressNotices(true);
+  assert.equal(f.store.includesToolProgressNotices(), true);
+
+  const reloaded = await new QqStateStore(f.path).load();
+  assert.equal(reloaded.includesToolProgressNotices(), true);
+  await reloaded.setToolProgressNotices(false);
+  assert.equal((await new QqStateStore(f.path).load()).includesToolProgressNotices(), false);
 });
 
 test('QQ creates a missing state file', async (t) => {

@@ -1,3 +1,6 @@
+import { keepEventLoopAlive } from '../../helpers/loop-keeper.mjs';
+keepEventLoopAlive();
+
 import { loadDeferredImages } from '../../helpers/deferred-images.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -167,39 +170,41 @@ test('English Feishu status responses contain no bridge-level Chinese fallbacks'
   }
 });
 
-test('text new-session waits until the active turn is finished before clearing the binding', async () => {
-  const fixture = stateFixture([['p2p:ou_owner', 'session-active']]);
-  const started = deferred();
-  const release = deferred();
-  const sent = [];
-  const { harness } = activeTurnHarness();
-  harness.ask = async () => {
-    started.resolve();
-    await release.promise;
-    return 'task finished';
-  };
-  const bridge = new FeishuHarnessBridge({
-    client: textClient(async (outgoing) => sent.push(outgoing.text)),
-    channel: {},
-    harness,
-    state: fixture.state,
-    status: bridgeStatus(),
-    allowedSenderOpenIds: new Set(['ou_owner']),
+for (const command of ['/new', '/new 桌面兼容测试', '/NEW multiline\ntitle']) {
+  test(`${JSON.stringify(command)} refuses an active turn and resets an idle conversation`, async () => {
+    const fixture = stateFixture([['p2p:ou_owner', 'session-active']]);
+    const started = deferred();
+    const release = deferred();
+    const sent = [];
+    const { harness } = activeTurnHarness();
+    harness.ask = async () => {
+      started.resolve();
+      await release.promise;
+      return 'task finished';
+    };
+    const bridge = new FeishuHarnessBridge({
+      client: textClient(async (outgoing) => sent.push(outgoing.text)),
+      channel: {},
+      harness,
+      state: fixture.state,
+      status: bridgeStatus(),
+      allowedSenderOpenIds: new Set(['ou_owner']),
+    });
+
+    const turn = bridge.accept(event('new-active-turn', 'run a task', {
+      senderOpenId: 'ou_owner',
+    }));
+    await started.promise;
+    await bridge.accept(event('new-while-active', command, { senderOpenId: 'ou_owner' }));
+    assert.equal(fixture.sessions.get('p2p:ou_owner'), 'session-active');
+    assert.match(sent.at(-1), /当前任务仍在运行/);
+
+    release.resolve();
+    await turn;
+    await bridge.accept(event('new-after-active', command, { senderOpenId: 'ou_owner' }));
+    assert.equal(fixture.sessions.has('p2p:ou_owner'), false);
   });
-
-  const turn = bridge.accept(event('new-active-turn', 'run a task', {
-    senderOpenId: 'ou_owner',
-  }));
-  await started.promise;
-  await bridge.accept(event('new-while-active', '/new', { senderOpenId: 'ou_owner' }));
-  assert.equal(fixture.sessions.get('p2p:ou_owner'), 'session-active');
-  assert.match(sent.at(-1), /当前任务仍在运行/);
-
-  release.resolve();
-  await turn;
-  await bridge.accept(event('new-after-active', '/new', { senderOpenId: 'ou_owner' }));
-  assert.equal(fixture.sessions.has('p2p:ou_owner'), false);
-});
+}
 
 async function committedArtifact(t, fileName, content, suffix = '') {
   const workspace = await mkdtemp(join(tmpdir(), `dsh-im-feishu-artifact-${suffix}`));
@@ -1855,6 +1860,67 @@ test('command replies in a topic group are threaded to the triggering message', 
     false,
     'the /new confirmation must not be sent as a plain chat message outside the topic',
   );
+});
+
+test('/new opens the assistant-center menu by default and stays text-only when disabled', async () => {
+  const make = (options, replied, fx) => new FeishuHarnessBridge({
+    client: {
+      im: { v1: { message: {
+        create: async () => ({ code: 0, data: { message_id: `om_created_${replied.length}` } }),
+        reply: async (request) => {
+          replied.push({
+            type: request.data.msg_type,
+            text: request.data.msg_type === 'text'
+              ? JSON.parse(request.data.content).text
+              : null,
+          });
+          return { code: 0, data: { message_id: `om_replied_${replied.length}` } };
+        },
+      } } },
+    },
+    channel: {},
+    harness: {
+      ensureRunning: async () => true,
+      sessionExists: async () => true,
+    },
+    state: fx.state,
+    status: bridgeStatus(),
+    allowedSenderOpenIds: new Set(['ou_user']),
+    ...options,
+  });
+
+  const fx = stateFixture([['p2p:ou_user', 'session-old']]);
+  const replied = [];
+  const bridge = make({}, replied, fx);
+  await bridge.accept(event('new-menu-default', '/new'));
+  await eventually(
+    () => replied.some(({ type }) => type === 'interactive'),
+    'the assistant-center menu was not sent after /new',
+  );
+  assert.ok(
+    replied.some(({ type, text }) => type === 'text' && text?.includes('已开启全新')),
+    'the /new text receipt must still be sent',
+  );
+  assert.equal(fx.sessions.has('p2p:ou_user'), false, 'the session must be unbound');
+
+  bridge.setMenuOnNew(false);
+  const beforeLive = replied.length;
+  await bridge.accept(event('new-menu-live-off', '/new'));
+  await eventually(() => replied.length > beforeLive, 'the /new receipt was not sent');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(
+    replied.slice(beforeLive).filter(({ type }) => type === 'interactive').length,
+    0,
+    'a live menuOnNew=false must suppress the menu card',
+  );
+
+  const fxOff = stateFixture([['p2p:ou_user', 'session-old']]);
+  const repliedOff = [];
+  const bridgeOff = make({ menuOnNew: false }, repliedOff, fxOff);
+  await bridgeOff.accept(event('new-menu-ctor-off', '/new'));
+  await eventually(() => repliedOff.length > 0, 'the /new receipt was not sent');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.deepEqual(repliedOff.map(({ type }) => type), ['text']);
 });
 
 test('bind confirmations from card actions are threaded to the card message', async (t) => {
@@ -4585,6 +4651,65 @@ test('Feishu does not repeat finalized card text when cancellation happens befor
   assert.equal(files, 0);
   assert.deepEqual(fallbackTexts, []);
 });
+
+for (const recallConfirmed of [false, true]) {
+  test(`Feishu final write with a lost acknowledgement only falls back after confirmed recall (${recallConfirmed})`, { timeout: 2_000 }, async () => {
+    const fixture = stateFixture([['p2p:ou_user', 'session-card-timeout']]);
+    const status = bridgeStatus();
+    const answer = '这是一条已生成的答案。';
+    const fallbackTexts = [];
+    const writes = [];
+    let askCount = 0;
+    let recallCount = 0;
+    let acknowledge;
+    const client = textClient(async ({ text }) => fallbackTexts.push(text));
+    client.cardkit = { v1: {
+      card: {
+        create: async () => ({ code: 0, data: { card_id: 'card_timeout' } }),
+        settings: async () => ({ code: 0 }),
+      },
+      cardElement: { content: ({ data }) => {
+        writes.push(data.content);
+        // Both preview and final reach Feishu; their replies never reach us on time.
+        if (data.content === answer) return new Promise(resolve => { acknowledge = resolve; });
+        return new Promise(() => {});
+      } },
+    } };
+    client.im.v1.message.reply = async ({ data }) => {
+      if (data.msg_type === 'interactive') return { code: 0, data: { message_id: 'om_card_timeout' } };
+      fallbackTexts.push(JSON.stringify(data));
+      return { code: 0, data: { message_id: 'om_fallback' } };
+    };
+    client.im.v1.message.delete = async () => {
+      recallCount++;
+      return recallConfirmed ? { code: 0 } : { code: 1, msg: 'recall failed' };
+    };
+    const bridge = new FeishuHarnessBridge({
+      client, channel: new VerifiedFeishuChannel({ client, cardOperationTimeoutMs: 20 }),
+      harness: {
+        sessionExists: async () => true,
+        ask: async (_sessionId, _text, options) => {
+          askCount++;
+          await options.onUpdate({ type: 'text', text: '答案预览' });
+          return answer;
+        },
+      },
+      state: fixture.state, status,
+      allowedSenderOpenIds: new Set(['ou_user']),
+      logger: { info() {}, warn() {}, error() {} },
+    });
+
+    await bridge.accept(event('om_card_timeout', '测试超时'));
+    await bridge.waitForIdle();
+    acknowledge({ code: 0 });
+    await Promise.resolve();
+
+    assert.equal(askCount, 1);
+    assert.equal(recallCount, 1);
+    assert.deepEqual(writes, ['答案预览', answer]);
+    assert.equal(fallbackTexts.filter(text => text.includes(answer)).length, Number(recallConfirmed));
+  });
+}
 
 test('Feishu delivers oversized native streams once and retains every card id in the receipt', async () => {
   const fixture = stateFixture([['p2p:ou_user', 'session-long-answer']]);
@@ -9092,7 +9217,7 @@ test('mentionTopicReply opens no topic for a group question denied by the access
   assert.equal(topics.size, 0, 'a denied group question must not register a managed topic');
 });
 
-function topicTurnFixture() {
+function topicTurnFixture(options = {}) {
   const sessions = new Map();
   const topics = new Map();
   const seen = new Set();
@@ -9141,6 +9266,7 @@ function topicTurnFixture() {
     botOpenId: 'ou_bot',
     mentionTopicReply: true,
     logger: { info() {}, warn() {}, error() {} },
+    ...options,
   });
   return { bridge, state, topics, sessions, replies, asked };
 }
@@ -9226,6 +9352,76 @@ test('a follow-up inside the auto-created topic continues the managed dsh sessio
   assert.equal(asked.length, 2);
   assert.equal(asked[1].sessionId, 'session-topic');
   assert.equal(replies[1].data.reply_in_thread, true);
+});
+
+test('mention mode accepts user follow-ups only in this bot’s own group topic', async () => {
+  const { bridge, topics, sessions, asked, replies } = topicTurnFixture({
+    groupResponseMode: 'mention',
+    allowedSenderOpenIds: new Set(['ou_user', 'ou_peer_bot']),
+  });
+  await bridge.accept(groupMentionEvent('om_root', '第一个问题'));
+  await bridge.waitForIdle();
+  assert.deepEqual(topics.get('omt-auto-1'), { rootMessageId: 'om_root', chatId: 'oc_group' });
+  const follow = { thread_id: 'omt-auto-1', root_id: 'om_root', mentions: [] };
+  const next = groupMentionEvent('om_next', '继续说', follow);
+  await bridge.accept(next);
+  await bridge.accept(next);
+  await bridge.waitForIdle();
+  assert.equal(asked.length, 2);
+  assert.equal(asked[1].sessionId, asked[0].sessionId);
+  assert.equal(asked[1].text.at(-1).text, '继续说');
+  assert.deepEqual([...sessions.keys()], ['group:oc_group:managed:om_root']);
+  assert.equal(replies[1].path.message_id, 'om_next');
+  assert.equal(replies[1].data.reply_in_thread, true);
+
+  for (const [id, overrides] of [
+    ['other-topic', { thread_id: 'omt_other' }],
+    ['main-feed', { thread_id: undefined }],
+    ['other-group', { chat_id: 'oc_other' }],
+    ['wrong-root', { root_id: 'om_other' }],
+    ['not-allowed', { senderOpenId: 'ou_other' }],
+  ]) {
+    await bridge.accept(groupMentionEvent(id, '不要处理', { ...follow, ...overrides }));
+  }
+  await bridge.accept(botEvent('bot', '不要处理', { ...follow, chat_type: 'group', chat_id: 'oc_group' }));
+  bridge.setMentionTopicReply(false);
+  await bridge.accept(groupMentionEvent('disabled', '不要处理', follow));
+  await bridge.waitForIdle();
+  assert.equal(asked.length, 2);
+  assert.equal(replies.length, 2);
+});
+
+test('a managed topic never admits anonymous events or self replies on an open allowlist', async () => {
+  const { bridge, topics, asked, replies } = topicTurnFixture({
+    groupResponseMode: 'mention', allowedSenderOpenIds: new Set(['*']),
+  });
+  topics.set('omt_loaded', { rootMessageId: 'om_loaded', chatId: 'oc_group' });
+  const follow = { thread_id: 'omt_loaded', mentions: [] };
+  await bridge.accept(groupMentionEvent('om_unknown', '匿名', { ...follow, senderOpenId: null }));
+  await bridge.accept(groupMentionEvent('om_self', '自己', { ...follow, senderOpenId: 'ou_bot' }));
+  const unknown = groupMentionEvent('om_type', '未知类型', follow);
+  delete unknown.sender.sender_type;
+  await bridge.accept(unknown);
+  await bridge.waitForIdle();
+  assert.equal(asked.length, 0);
+  assert.equal(replies.length, 0);
+});
+
+test('managed topics keep command permissions and reject mentions with unknown bot identity', async () => {
+  const accessPolicy = directAccessPolicy();
+  const { bridge, topics, asked, replies, sessions } = topicTurnFixture({
+    groupResponseMode: 'mention', botOpenId: null, accessPolicy,
+  });
+  accessPolicy.getSettings().group.allowlist.users.push({ id: 'ou_user', canExecuteCommands: false });
+  await bridge.accept(groupMentionEvent('om_unverified', '别人的消息'));
+  topics.set('omt_loaded', { rootMessageId: 'om_loaded', chatId: 'oc_group' });
+  const follow = { mentions: [], thread_id: 'omt_loaded' };
+  await bridge.accept(groupMentionEvent('om_more', '再问', follow));
+  await bridge.accept(groupMentionEvent('om_command', '/new', follow));
+  await bridge.waitForIdle();
+  assert.deepEqual(asked.map(({ text }) => text), ['再问']);
+  assert.equal(sessions.get('group:oc_group:managed:om_loaded'), 'session-topic');
+  assert.equal(JSON.parse(replies.at(-1).data.content).text, COMMAND_PERMISSION_DENIED_MESSAGE);
 });
 
 test('a topic the reply response does not report is read back and registered', async () => {
@@ -10253,6 +10449,108 @@ test('step push live_cot mode uses Feishu native process and sends the final ans
   ]);
   assert.deepEqual(sent, ['FINAL_MARKER_9f3a 过程候选']);
   assert.ok(!sent.at(-1).includes('PROCESS_MARKER_9f3a'));
+});
+
+test('step push live_cot mode keeps consecutive final assistant messages in the answer', async () => {
+  const fixture = stateFixture();
+  const sent = [];
+  const writes = [];
+  let finalAnswerOnly;
+  const channel = {
+    ...stepPushChannel(),
+    createCot: async () => ({ cotId: 'cot-live', messageId: 'om-cot-live' }),
+    writeCotEvents: async (_handle, events) => writes.push(...events),
+    completeCot: async () => {},
+  };
+  const bridge = new FeishuHarnessBridge({
+    client: stepPushTextClient((text) => sent.push(text)),
+    channel,
+    harness: stepPushHarness(async (_sessionId, _text, options) => {
+      finalAnswerOnly = options.finalAnswerOnly;
+      await options.onUpdate({ type: 'turn-start', turn: 5 });
+      await options.onUpdate({
+        type: 'assistant-message',
+        turn: 5,
+        step: 0,
+        text: 'PROCESS_MARKER_e91f checking first',
+      });
+      await options.onUpdate({
+        type: 'tool',
+        turn: 5,
+        name: 'bash',
+        callId: 'call-live',
+        arguments: '{"command":"check"}',
+      });
+      await options.onUpdate({ type: 'tool-result', turn: 5, callId: 'call-live', text: 'ok' });
+      await options.onUpdate({
+        type: 'assistant-message',
+        turn: 5,
+        step: 1,
+        text: 'MAIN_ANSWER_e91f detailed conclusion',
+      });
+      await options.onUpdate({
+        type: 'assistant-message',
+        turn: 5,
+        step: 2,
+        text: 'SUPPLEMENT_e91f extra note',
+      });
+      await options.onUpdate({ type: 'turn-end', turn: 5, reason: { kind: 'completed' } });
+      return 'PROCESS_MARKER_e91f checking first\n\nMAIN_ANSWER_e91f detailed conclusion\n\nSUPPLEMENT_e91f extra note';
+    }),
+    state: fixture.state,
+    status: bridgeStatus(),
+    allowedSenderOpenIds: new Set(['ou_user']),
+    stepPush: true,
+    stepPushMode: 'live_cot',
+  });
+
+  await bridge.accept(event('om_live_cot_final_segments', '执行任务'));
+  await bridge.waitForIdle();
+
+  assert.deepEqual(sent, ['MAIN_ANSWER_e91f detailed conclusion\n\nSUPPLEMENT_e91f extra note']);
+  const cotText = writes
+    .filter(({ event_type }) => event_type === 'TEXT_MESSAGE_CONTENT')
+    .map(({ content }) => JSON.parse(content).delta)
+    .join('\n');
+  assert.match(cotText, /PROCESS_MARKER_e91f/);
+  assert.equal(finalAnswerOnly, true);
+  assert.doesNotMatch(cotText, /MAIN_ANSWER_e91f|SUPPLEMENT_e91f/);
+});
+
+test('step push live_cot mode does not leak the injection step as a standalone message', async () => {
+  const fixture = stateFixture();
+  const sent = [];
+  const channel = {
+    ...stepPushChannel(),
+    createCot: async () => ({ cotId: 'cot-live', messageId: 'om-cot-live' }),
+    writeCotEvents: async () => {},
+  };
+  const bridge = new FeishuHarnessBridge({
+    client: stepPushTextClient((text) => sent.push(text)),
+    channel,
+    harness: stepPushHarness(async (_sessionId, content, options) => {
+      assert.ok(
+        Array.isArray(content),
+        'the reply reference must reach the harness as rich prompt content',
+      );
+      await options.onUpdate({ type: 'turn-start', turn: 1 });
+      return '引用回答。';
+    }),
+    state: fixture.state,
+    status: bridgeStatus(),
+    allowedSenderOpenIds: new Set(['ou_user']),
+    stepPush: true,
+    stepPushMode: 'live_cot',
+  });
+
+  await bridge.accept(event('om_live_cot_reply', '基于引用回答', { parent_id: 'om_quoted' }));
+  await bridge.waitForIdle();
+
+  assert.deepEqual(
+    sent,
+    ['引用回答。'],
+    'the native live process carries the turn; the injection note must not post on its own',
+  );
 });
 
 test('step push live_cot mode keeps a topic turn inside the topic with the process card', async () => {
@@ -13697,5 +13995,118 @@ for (const mode of ['text', 'stream', 'fallback']) {
     assert.equal(sent[1], 'RECOVERY_OK');
     assert.equal(status.messagesReplied, 1);
     assert.equal(status.lastError, null);
+  });
+}
+
+test('step push answer-only mode never opens a native process trace', async () => {
+  const fixture = stateFixture();
+  const sent = [];
+  const writes = [];
+  const creates = [];
+  const channel = {
+    ...stepPushChannel(),
+    createCot: async (chatId, options) => {
+      creates.push({ chatId, options });
+      return { cotId: 'cot-answer-only', messageId: 'om-cot-answer-only' };
+    },
+    writeCotEvents: async (_handle, events) => writes.push(...events),
+  };
+  const bridge = new FeishuHarnessBridge({
+    client: stepPushTextClient((text) => sent.push(text)),
+    channel,
+    harness: {
+      // With all three switches off the Harness-side filter delivers only turn
+      // boundaries to the bridge; those alone must not open a process trace.
+      ...stepPushHarness(async (_sessionId, _text, options) => {
+        await options.onUpdate({ type: 'turn-start', turn: 5 });
+        await options.onUpdate({ type: 'turn-end', turn: 5, reason: { kind: 'completed' } });
+        return 'ANSWER_ONLY_MARKER';
+      }),
+      currentReplyContent: () => ({ narration: false, tools: false, thinking: false }),
+    },
+    state: fixture.state,
+    status: bridgeStatus(),
+    allowedSenderOpenIds: new Set(['ou_user']),
+    stepPush: true,
+    stepPushMode: 'live_cot',
+  });
+
+  await bridge.accept(event('om_answer_only_cot', '执行任务'));
+  await bridge.waitForIdle();
+
+  assert.deepEqual(creates, [], 'no native process trace is opened when nothing but the answer may be sent');
+  assert.deepEqual(writes, [], 'no process events are written');
+  assert.deepEqual(sent, ['ANSWER_ONLY_MARKER'], 'the answer is still delivered');
+});
+
+test('step push answer-only mode skips the process card entirely', async () => {
+  const fixture = stateFixture();
+  const sent = [];
+  const streamCalls = [];
+  const { stepPushClock } = stepPushClockFixture();
+  const bridge = new FeishuHarnessBridge({
+    client: stepPushTextClient((text) => sent.push(text)),
+    channel: stepPushChannel({ streamCalls }),
+    harness: {
+      ...stepPushHarness(async (_sessionId, _text, options) => {
+        await options.onUpdate({ type: 'turn-start', turn: 6 });
+        await options.onUpdate({ type: 'turn-end', turn: 6, reason: { kind: 'completed' } });
+        return 'ANSWER_CARD_MARKER';
+      }),
+      currentReplyContent: () => ({ narration: false, tools: false, thinking: false }),
+    },
+    state: fixture.state,
+    status: bridgeStatus(),
+    allowedSenderOpenIds: new Set(['ou_user']),
+    stepPush: true,
+    stepPushMode: 'streaming_card',
+    stepPushClock,
+  });
+
+  await bridge.accept(event('om_answer_only_card', '执行任务'));
+  await bridge.waitForIdle();
+
+  assert.deepEqual(streamCalls, [], 'no process card is created for an answer-only bot');
+  assert.deepEqual(sent, ['ANSWER_CARD_MARKER']);
+});
+
+for (const direct of [true, false]) {
+  test(`Feishu ${direct ? 'direct' : 'quoted'} merged records reach the prompt without executing child commands`, async () => {
+    const fixture = stateFixture([['p2p:ou_user', 'session-merge']]);
+    const lookups = [];
+    const asked = [];
+    const bridge = new FeishuHarnessBridge({
+      client: { im: { v1: { message: {
+        get: async ({ path }) => {
+          lookups.push(path.message_id);
+          return { code: 0, data: { items: [
+            { message_id: 'om_merge', chat_id: 'oc_chat', msg_type: 'merge_forward' },
+            { message_id: 'om_child', upper_message_id: 'om_merge', msg_type: 'text',
+              sender: { id: 'ou_author' }, create_time: '1700000000000',
+              body: { content: JSON.stringify({ text: '/new\n合并记录原文' }) } },
+            { message_id: 'om_image', upper_message_id: 'om_merge', msg_type: 'image',
+              body: { content: JSON.stringify({ image_key: 'img_unread' }) } },
+          ] } };
+        },
+        create: async () => ({ code: 0, data: { message_id: 'om_answer' } }),
+      } } } },
+      channel: {},
+      harness: { sessionExists: async () => true, ask: async (sessionId, content) => {
+        asked.push({ sessionId, content }); return '已读取正文';
+      } },
+      state: fixture.state, status: bridgeStatus(),
+      allowedSenderOpenIds: new Set(['ou_user']),
+    });
+    await bridge.accept(event(direct ? 'om_merge' : 'om_question', direct ? '' : '查一下', direct
+      ? { message_type: 'merge_forward', content: '{}' }
+      : { parent_id: 'om_merge', root_id: 'om_other' }));
+    await bridge.waitForIdle();
+    assert.deepEqual(lookups, ['om_merge']);
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].sessionId, 'session-merge');
+    assert.match(JSON.stringify(asked[0].content), /合并记录原文/u);
+    assert.match(JSON.stringify(asked[0].content), /ou_author/u);
+    assert.equal(fixture.sessions.get('p2p:ou_user'), 'session-merge');
+    if (!direct) assert.match(JSON.stringify(asked[0].content), /查一下/u);
   });
 }

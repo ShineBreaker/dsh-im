@@ -24,6 +24,10 @@ export function createEditableMessageStream({
   edit,
   sendRemainder,
   messageIdForResult = () => null,
+  // Channels whose markdown needs structure-aware cutting (fenced code and
+  // tables) pass a chunker such as `chunkMarkdownText`; plain channels keep the
+  // newline/space splitter.
+  split = splitMessageText,
   logger = console,
 }) {
   let messageId;
@@ -33,6 +37,26 @@ export function createEditableMessageStream({
   let inFlight = null;
   let closed = false;
   let lastSent = initialText;
+  let needsMessage = true;
+
+  const clearPending = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    pending = null;
+  };
+
+  const writeFirst = async (text) => {
+    if (needsMessage) {
+      messageId = await create(text);
+      if ((typeof messageId === 'string' && messageId.trim()) || Number.isSafeInteger(messageId)) {
+        providerMessageIds.push(String(messageId));
+      }
+      needsMessage = false;
+    } else if (text !== lastSent) {
+      await edit(messageId, text);
+    }
+    lastSent = text;
+  };
 
   const schedule = () => {
     if (closed || timer !== null || inFlight || !pending) return;
@@ -40,9 +64,8 @@ export function createEditableMessageStream({
       timer = null;
       const text = pending;
       pending = null;
-      const next = splitMessageText(text, limit)[0] ?? initialText;
-      inFlight = Promise.resolve(next === lastSent ? undefined : edit(messageId, next))
-        .then(() => { lastSent = next; })
+      const next = split(text, limit)[0] ?? initialText;
+      inFlight = writeFirst(next)
         .catch((error) => logger.warn?.('[dsh-im] streamed message update failed:', error))
         .finally(() => {
           inFlight = null;
@@ -60,10 +83,7 @@ export function createEditableMessageStream({
       return [...providerMessageIds];
     },
     async start() {
-      messageId = await create(initialText);
-      if ((typeof messageId === 'string' && messageId.trim()) || Number.isSafeInteger(messageId)) {
-        providerMessageIds.push(String(messageId));
-      }
+      await writeFirst(initialText);
       return this;
     },
     update(text) {
@@ -71,17 +91,30 @@ export function createEditableMessageStream({
       pending = text;
       schedule();
     },
+    // Retire the old preview before the channel posts an interaction. Create
+    // the next message lazily so it cannot land above a follow-up question.
+    async rotate(marker) {
+      if (closed) return;
+      clearPending();
+      await inFlight;
+      if (closed || needsMessage) return;
+      const previous = messageId;
+      messageId = undefined;
+      needsMessage = true;
+      try {
+        await edit(previous, marker);
+      } catch (error) {
+        // Even a deleted preview must not prevent the question from arriving.
+        logger.warn?.('[dsh-im] could not retire the previous stream preview:', error);
+      }
+    },
     async finish(text) {
       if (closed) throw new Error('Message stream is already closed');
       closed = true;
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
-      pending = null;
+      clearPending();
       await inFlight?.catch(() => undefined);
-      const chunks = splitMessageText(text, limit);
-      const first = chunks[0] ?? t('处理完成。');
-      if (first !== lastSent) await edit(messageId, first);
-      lastSent = first;
+      const chunks = split(text, limit);
+      await writeFirst(chunks[0] ?? t('处理完成。'));
       for (const chunk of chunks.slice(1)) {
         const result = await sendRemainder(chunk);
         const id = messageIdForResult(result);
@@ -92,9 +125,7 @@ export function createEditableMessageStream({
     },
     cancel() {
       closed = true;
-      pending = null;
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
+      clearPending();
     },
   };
 }
