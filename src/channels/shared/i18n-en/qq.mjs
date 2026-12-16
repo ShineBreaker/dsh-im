@@ -121,7 +121,6 @@ export default {
   '调用原因：{reason}': 'Reason: {reason}',
   '✅ 同意': '✅ Approve',
   '请直接回复「同意」或「拒绝」。': 'Reply \"同意\" (approve) or \"拒绝\" (reject) directly.',
-  '设置：会话、工作区、模式／预设、模型。': 'Settings: session, workspace, mode / preset, model.',
   '🔓 权限': '🔓 Permissions',
   '🔓 权限档位': '🔓 Permission presets',
   '当前权限：{id}': 'Current permission: {id}',

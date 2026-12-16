@@ -44,7 +44,7 @@ const PROMPT_SUBMIT_UNCONFIRMED_MESSAGE =
 
 const FAILURE_MESSAGES = Object.freeze({
   DS_BOT_BOUND:
-    '请先在“绑定 DS Bot”中解除绑定，再切换会话或工作目录。',
+    '当前会话已绑定 DS Bot，无法开启新会话或切换工作目录。请先在「绑定 DS Bot」中解除绑定后再试。',
   HARNESS_INTERACTION_TIMEOUT:
     '与 DSH 的交互通道在 30 秒内未就绪，本条消息尚未提交执行。请稍后重试。',
   HARNESS_CONNECT:
@@ -115,8 +115,6 @@ const FAILURE_MESSAGES = Object.freeze({
     '回复发送结果未能确认。请先检查聊天内是否已经收到，不要立即重复提交。',
   CHANNEL_DELIVERY:
     '回复已经生成，但当前渠道暂时无法发送。请稍后重试。',
-  DS_BOT_BOUND:
-    '当前会话已绑定 DS Bot，无法开启新会话或切换工作目录。请先在「绑定 DS Bot」中解除绑定后再试。',
   DS_BOT_UNAVAILABLE:
     '当前绑定的 DS Bot 暂时不可用。请检查 DS Bot 插件状态，或在「绑定 DS Bot」中重新选择。',
   DS_BOT_NOT_FOUND:
@@ -192,7 +190,6 @@ function failureCode(error, details) {
   // bot refuses to switch or clear a conversation that is owned by a DS Bot.
   // Without these entries the refusal fell through to INTERNAL_UNKNOWN and the
   // user was told the cause was unknown.
-  if (code === 'ds-bot-bound') return 'DS_BOT_BOUND';
   if (code === 'ds-bot-unavailable') return 'DS_BOT_UNAVAILABLE';
   if (code === 'ds-bot-not-found') return 'DS_BOT_NOT_FOUND';
   if (code.startsWith('workspace-')) return 'WORKSPACE_UNAVAILABLE';
