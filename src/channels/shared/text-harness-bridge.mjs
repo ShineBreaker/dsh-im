@@ -113,6 +113,17 @@ function cleanText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+/**
+ * The display name for this turn's model prompt only. `promptSpeakerName` is
+ * an ephemeral channel-supplied label and is deliberately excluded from the
+ * rememberAuthor() source below; `speakerName` keeps its existing behavior.
+ */
+function promptSpeakerNameOf(message) {
+  const promptName = typeof message?.promptSpeakerName === 'string'
+    ? message.promptSpeakerName.trim() : '';
+  return promptName || message?.speakerName;
+}
+
 function canClaimInteractionReply(message, pending, senderId) {
   return pending.actor === senderId
     && (message.kind !== 'group' || message.addressed === true)
@@ -712,7 +723,7 @@ export class TextHarnessBridge {
   #steerTextFor(message, messageId, senderId) {
     const body = cleanText(message.content) || controlTextOf(message);
     if (!body) return null;
-    const labelled = message.kind === 'group' ? prependSpeakerLabel(body, message.speakerName) : body;
+    const labelled = message.kind === 'group' ? prependSpeakerLabel(body, promptSpeakerNameOf(message)) : body;
     const snapshot = this.#acceptedMessageIds.get(messageId);
     if (!snapshot) return labelled;
     // A mid-turn follow-up carries the same provenance as the message that
@@ -1150,6 +1161,9 @@ export class TextHarnessBridge {
   async #process(message, messageId, senderId, conversationKey, {
     alreadyRecorded = false,
   } = {}) {
+    // A queued message may reach the head only because shutdown aborted
+    // the preceding turn. Leave it unseen so a polling channel can replay it.
+    if (this.#signal?.aborted) return;
     if (!alreadyRecorded) {
       if (this.#state.hasSeen(messageId)) return;
       await this.#state.markSeen(messageId);
@@ -1349,7 +1363,7 @@ export class TextHarnessBridge {
       // the delivered prompt says whose turn this is. Only the model-facing content
       // is labelled; the parsed control text, commands, and ledger keys keep the
       // unlabelled body they were read from.
-      if (message.kind === 'group') content = prependSpeakerLabel(content, message.speakerName);
+      if (message.kind === 'group') content = prependSpeakerLabel(content, promptSpeakerNameOf(message));
       const snapshot = this.#acceptedMessageIds.get(messageId);
       let contextEnhanced = false;
       // contextSource() is enhancement-only: it is read here, under an enabled

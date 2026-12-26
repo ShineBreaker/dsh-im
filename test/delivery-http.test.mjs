@@ -199,6 +199,7 @@ test('delivery HTTP installs exact WebServer routes with Cordis lifecycle owners
   for (const route of registrations) {
     assert.equal(route.kind, 'exact');
     assert.equal(typeof route.handler, 'function');
+    assert.equal(route.auth, 'anonymous');
   }
   cleanup();
   assert.equal(disposed, 2);

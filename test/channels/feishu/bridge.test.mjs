@@ -1392,6 +1392,85 @@ test('bridge hands a native Feishu file source to the current Harness turn', asy
   assert.deepEqual(sent, ['文件已收到']);
 });
 
+test('bridge hands every file embedded in a Feishu post to the current Harness turn', async () => {
+  const fixture = stateFixture([['p2p:ou_user', 'session-post-file']]);
+  const payloads = {
+    file_post_first: Buffer.from('first-post-file'),
+    file_post_second: Buffer.from('second-post-file'),
+  };
+  const downloads = [];
+  const asked = [];
+  const sent = [];
+  const client = {
+    im: { v1: {
+      messageResource: { get: async (request) => {
+        downloads.push(request);
+        return { getReadableStream: () => Readable.from([payloads[request.path.file_key]]) };
+      } },
+      message: { create: async (request) => {
+        sent.push(JSON.parse(request.data.content).text);
+        return { code: 0, data: { message_id: 'om_post_file_reply' } };
+      } },
+    } },
+  };
+  const bridge = new FeishuHarnessBridge({
+    client,
+    channel: {},
+    harness: {
+      sessionExists: async () => true,
+      ask: async (sessionId, prompt, options) => {
+        assert.equal(options.files.length, 2);
+        const files = [];
+        for (const file of options.files) {
+          const { stream } = await file.load({ signal: options.signal });
+          const chunks = [];
+          for await (const chunk of stream) chunks.push(chunk);
+          files.push({ name: file.name, bytes: Buffer.concat(chunks) });
+        }
+        asked.push({ sessionId, prompt, files });
+        return '两个附件已收到';
+      },
+    },
+    state: fixture.state,
+    status: bridgeStatus(),
+    allowedSenderOpenIds: new Set(['ou_user']),
+  });
+
+  await bridge.accept(event('om_post_file_input', '', {
+    message_type: 'post',
+    content: JSON.stringify({
+      content: [
+        [{ tag: 'text', text: '基本实验试剂参考：' }],
+        [
+          { tag: 'file', file_key: 'file_post_first', file_name: 'first.pdf' },
+          { tag: 'file', file_key: 'file_post_second', file_name: 'second.pdf' },
+        ],
+      ],
+    }),
+  }));
+  await bridge.waitForIdle();
+
+  assert.deepEqual(downloads, [
+    {
+      path: { message_id: 'om_post_file_input', file_key: 'file_post_first' },
+      params: { type: 'file' },
+    },
+    {
+      path: { message_id: 'om_post_file_input', file_key: 'file_post_second' },
+      params: { type: 'file' },
+    },
+  ]);
+  assert.deepEqual(asked, [{
+    sessionId: 'session-post-file',
+    prompt: '基本实验试剂参考：',
+    files: [
+      { name: 'first.pdf', bytes: payloads.file_post_first },
+      { name: 'second.pdf', bytes: payloads.file_post_second },
+    ],
+  }]);
+  assert.deepEqual(sent, ['两个附件已收到']);
+});
+
 test('bridge tells users to grant im:message:readonly when Feishu rejects image access', async () => {
   const fixture = stateFixture([['p2p:ou_user', 'session-image-permission']]);
   const sent = [];
@@ -11865,6 +11944,75 @@ test('step push: in a thread group the step messages stay inside the topic threa
     ],
     'the ordered timeline ends with the final answer post',
   );
+});
+
+test('Feishu senderName uses the event or the matching message only when selected', async () => {
+  const reads = [];
+  const client = stepPushTextClient(() => {});
+  client.im.v1.message.get = async ({ path, params }) => {
+    reads.push({ path, params });
+    if (path.message_id === 'om_denied') throw new Error('not authorized');
+    return { code: 0, data: { items: [
+      { message_id: 'om_other', sender: { sender_name: 'Other' } },
+      { message_id: 'om_lookup', sender: { id: 'ou_user', sender_name: '小林' } },
+    ] } };
+  };
+  const { bridge, asked } = topicTurnFixture({
+    client, mentionTopicReply: false,
+    contextEnhancement: {
+      botId: 'bot',
+      getSettings: () => ({
+        group: { enabled: true, fields: ['senderName'], guidance: '' },
+        direct: { enabled: true, fields: ['senderId'], guidance: '' },
+      }),
+    },
+  });
+  const named = groupMentionEvent('om_named', 'hello');
+  named.sender.sender_name = 'Alice';
+  for (const input of [named, groupMentionEvent('om_lookup', 'hello'),
+    groupMentionEvent('om_denied', 'hello'), event('om_private', 'hello')]) {
+    await bridge.accept(input);
+    await bridge.waitForIdle();
+  }
+  assert.deepEqual(reads, ['om_lookup', 'om_denied'].map((message_id) => ({
+    path: { message_id }, params: { with_sender_name: true },
+  })));
+  assert.match(asked[0].text, /"senderName":"Alice"/);
+  assert.match(asked[1].text, /"senderName":"小林"/);
+  assert.equal(asked[2].text, 'hello');
+  assert.match(asked[3].text, /"senderId":"ou_user"/);
+  assert.doesNotMatch(asked[3].text, /senderName/);
+});
+
+test('Feishu direct senderName lookup times out without blocking the prompt', async () => {
+  const client = stepPushTextClient(() => {});
+  let reads = 0;
+  client.im.v1.message.get = async ({ path }) => {
+    reads++;
+    if (path.message_id === 'om_timeout') return new Promise(() => {});
+    return { code: 0, data: { items: [
+      { message_id: path.message_id, sender: { sender_name: 'Grace' } },
+    ] } };
+  };
+  const { bridge, asked } = topicTurnFixture({
+    client, mentionTopicReply: false, requestTimeoutMs: 20,
+    contextEnhancement: {
+      botId: 'bot',
+      getSettings: () => ({
+        group: { enabled: false, fields: ['senderName'], guidance: '' },
+        direct: { enabled: true, fields: ['senderName'], guidance: '' },
+      }),
+    },
+  });
+  for (const input of [event('om_timeout', 'one'), event('om_success', 'two'),
+    groupMentionEvent('om_disabled', 'three')]) {
+    await bridge.accept(input);
+    await bridge.waitForIdle();
+  }
+  assert.equal(reads, 2);
+  assert.equal(asked[0].text, 'one');
+  assert.match(asked[1].text, /"senderName":"Grace"/);
+  assert.equal(asked[2].text, 'three');
 });
 
 test('step push on: context enhancement surfaces as an injection step', async () => {
